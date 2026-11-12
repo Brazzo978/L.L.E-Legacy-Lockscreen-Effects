@@ -86,6 +86,7 @@ public final class LgLightParticleEffectView extends View
     private RuntimeShader revealShader;
     private boolean destroyed;
     private boolean gestureActive;
+    private boolean hintGestureActive;
     private boolean firstFrameDrawn;
     private ReadinessListener readinessListener;
     private float pendingAffordanceX;
@@ -94,7 +95,7 @@ public final class LgLightParticleEffectView extends View
     private final Runnable affordanceStart = new Runnable() {
         @Override public void run() {
             if (destroyed || !hasBackgroundSourceBitmap()) return;
-            beginGesture(pendingAffordanceX, pendingAffordanceY);
+            beginGestureInternal(pendingAffordanceX, pendingAffordanceY, true);
             postDelayed(affordanceRelease, AFFORDANCE_HOLD_MS);
         }
     };
@@ -164,7 +165,12 @@ public final class LgLightParticleEffectView extends View
     }
 
     @Override public void beginGesture(float screenX, float screenY) {
+        beginGestureInternal(screenX, screenY, false);
+    }
+
+    private void beginGestureInternal(float screenX, float screenY, boolean hint) {
         if (destroyed || !hasBackgroundSourceBitmap()) return;
+        hintGestureActive = hint;
         removeCallbacks(affordanceStart);
         removeCallbacks(affordanceRelease);
         gestureActive = true;
@@ -188,6 +194,7 @@ public final class LgLightParticleEffectView extends View
         gestureActive = false;
         scene.finish(completed, SystemClock.uptimeMillis());
         if (completed) playSound(unlockSound);
+        hintGestureActive = false;
         postInvalidateOnAnimation();
     }
 
@@ -199,6 +206,7 @@ public final class LgLightParticleEffectView extends View
         removeCallbacks(affordanceStart);
         removeCallbacks(affordanceRelease);
         gestureActive = false;
+        hintGestureActive = false;
         scene.reset();
         invalidate();
     }
@@ -532,7 +540,9 @@ public final class LgLightParticleEffectView extends View
 
     private void playSound(int soundId) {
         if (soundId == 0 || destroyed
-                || !OverlayPrefs.unlockEffectSoundAllowedNow(getContext())) return;
+                || !OverlayPrefs.unlockEffectSoundAllowedNow(getContext())
+                || (hintGestureActive
+                && !OverlayPrefs.unlockHintSoundAllowedNow(getContext()))) return;
         synchronized (soundLock) {
             if (destroyed) return;
             if (!loadedSoundIds.contains(soundId)) {

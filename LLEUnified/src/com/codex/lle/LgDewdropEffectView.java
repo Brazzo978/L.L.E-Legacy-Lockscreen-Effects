@@ -92,6 +92,7 @@ public final class LgDewdropEffectView extends View
     private boolean destroyed;
     private boolean firstFrameDrawn;
     private boolean gestureActive;
+    private boolean hintGestureActive;
     private int stage = STAGE_IDLE;
     private long terminalStartedAt;
     private float centerX;
@@ -144,7 +145,12 @@ public final class LgDewdropEffectView extends View
     }
 
     @Override public void beginGesture(float x, float y) {
+        beginGestureInternal(x, y, false);
+    }
+
+    private void beginGestureInternal(float x, float y, boolean hint) {
         if (destroyed || !hasBackgroundSourceBitmap()) return;
+        hintGestureActive = hint;
         animationGeneration++;
         animate().cancel();
         setVisibility(VISIBLE);
@@ -185,6 +191,7 @@ public final class LgDewdropEffectView extends View
         terminalStartedAt = SystemClock.uptimeMillis();
         stage = completed ? STAGE_COMPLETE : STAGE_CANCEL;
         playSound(completed ? unlockSound : releaseSound);
+        hintGestureActive = false;
         if (!completed) startRenderThreadRetraction();
         postInvalidateOnAnimation();
     }
@@ -198,6 +205,7 @@ public final class LgDewdropEffectView extends View
         animate().cancel();
         removeCallbacks(affordanceRelease);
         gestureActive = false;
+        hintGestureActive = false;
         stage = STAGE_IDLE;
         terminalStartedAt = 0L;
         dragDistance = 0f;
@@ -222,7 +230,7 @@ public final class LgDewdropEffectView extends View
         postDelayed(new Runnable() {
             @Override public void run() {
                 if (destroyed) return;
-                beginGesture(safe.exactCenterX(), safe.exactCenterY());
+                beginGestureInternal(safe.exactCenterX(), safe.exactCenterY(), true);
                 postDelayed(affordanceRelease, AFFORDANCE_HOLD_MS);
             }
         }, Math.max(0L, delayMs));
@@ -469,7 +477,9 @@ public final class LgDewdropEffectView extends View
     }
 
     private void playSound(int soundId) {
-        if (soundId == 0 || destroyed) return;
+        if (soundId == 0 || destroyed
+                || (hintGestureActive
+                && !OverlayPrefs.unlockHintSoundAllowedNow(getContext()))) return;
         synchronized (soundLock) {
             if (loadedSoundIds.contains(soundId)) {
                 soundPool.play(soundId, 1f, 1f, 1, 0, 1f);

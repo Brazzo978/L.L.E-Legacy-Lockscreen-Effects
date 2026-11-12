@@ -91,6 +91,7 @@ public final class LgSodaEffectView extends View
     private boolean destroyed;
     private boolean firstFrameDrawn;
     private boolean gestureActive;
+    private boolean hintGestureActive;
     private int stage = STAGE_IDLE;
     private long sceneStartedAt;
     private long terminalStartedAt;
@@ -142,7 +143,12 @@ public final class LgSodaEffectView extends View
     }
 
     @Override public void beginGesture(float x, float y) {
+        beginGestureInternal(x, y, false);
+    }
+
+    private void beginGestureInternal(float x, float y, boolean hint) {
         if (destroyed || !hasBackgroundSourceBitmap()) return;
+        hintGestureActive = hint;
         removeCallbacks(affordanceRelease);
         gestureActive = true;
         stage = STAGE_ACTIVE;
@@ -184,6 +190,7 @@ public final class LgSodaEffectView extends View
         terminalStartedAt = SystemClock.uptimeMillis();
         stage = completed ? STAGE_COMPLETE : STAGE_CANCEL;
         if (completed) playSound(unlockSound);
+        hintGestureActive = false;
         postInvalidateOnAnimation();
     }
 
@@ -195,6 +202,7 @@ public final class LgSodaEffectView extends View
     @Override public void resetEffect() {
         removeCallbacks(affordanceRelease);
         gestureActive = false;
+        hintGestureActive = false;
         stage = STAGE_IDLE;
         sceneStartedAt = 0L;
         terminalStartedAt = 0L;
@@ -218,7 +226,7 @@ public final class LgSodaEffectView extends View
         postDelayed(new Runnable() {
             @Override public void run() {
                 if (destroyed) return;
-                beginGesture(safe.exactCenterX(), safe.exactCenterY());
+                beginGestureInternal(safe.exactCenterX(), safe.exactCenterY(), true);
                 postDelayed(affordanceRelease, AFFORDANCE_HOLD_MS);
             }
         }, Math.max(0L, delayMs));
@@ -707,7 +715,9 @@ public final class LgSodaEffectView extends View
 
     private void playSound(int soundId) {
         if (soundId == 0 || destroyed
-                || !OverlayPrefs.unlockEffectSoundAllowedNow(getContext())) return;
+                || !OverlayPrefs.unlockEffectSoundAllowedNow(getContext())
+                || (hintGestureActive
+                && !OverlayPrefs.unlockHintSoundAllowedNow(getContext()))) return;
         synchronized (soundLock) {
             if (destroyed) return;
             if (!loadedSoundIds.contains(soundId)) {

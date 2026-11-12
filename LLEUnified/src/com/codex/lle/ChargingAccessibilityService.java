@@ -1180,6 +1180,11 @@ public class ChargingAccessibilityService extends AccessibilityService
             if (!unlockAffordancePending || unlockAffordanceShownThisWake) {
                 return;
             }
+            if (!OverlayPrefs.unlockHintAllowedNow(ChargingAccessibilityService.this)) {
+                unlockAffordancePending = false;
+                unlockAffordanceShownThisWake = true;
+                return;
+            }
             if (suppressUnlockAffordanceForActiveDoodle("dispatch")) {
                 return;
             }
@@ -2387,6 +2392,15 @@ public class ChargingAccessibilityService extends AccessibilityService
         if (AppAppearance.PREF_MODE.equals(key)) {
             // App appearance cannot change a live lockscreen renderer or its handoff.
             return;
+        }
+        if ((OverlayPrefs.UNLOCK_HINT_ENABLED.equals(key)
+                || OverlayPrefs.UNLOCK_HINT_TIME_ENABLED.equals(key)
+                || OverlayPrefs.UNLOCK_HINT_TIME_START.equals(key)
+                || OverlayPrefs.UNLOCK_HINT_TIME_END.equals(key))
+                && !OverlayPrefs.unlockHintAllowedNow(this)) {
+            cancelUnlockAffordanceDispatch(false, "hints_disabled");
+            unlockAffordancePending = false;
+            unlockAffordanceShownThisWake = true;
         }
         if (suppressUnlockEffectPreferenceCallback
                 && OverlayPrefs.UNLOCK_EFFECT.equals(key)) {
@@ -5358,6 +5372,12 @@ public class ChargingAccessibilityService extends AccessibilityService
 
     private void showPendingUnlockAffordance(String reason) {
         if (!unlockAffordancePending || unlockAffordanceDispatchQueued) {
+            return;
+        }
+        if (!OverlayPrefs.unlockHintAllowedNow(this)) {
+            unlockAffordancePending = false;
+            unlockAffordanceShownThisWake = true;
+            Log.i(TAG, "unlock affordance disabled by preference reason=" + reason);
             return;
         }
         if (unlockAffordanceShownThisWake) {

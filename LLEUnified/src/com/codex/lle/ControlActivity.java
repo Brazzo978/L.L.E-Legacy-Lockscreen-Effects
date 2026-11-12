@@ -2859,6 +2859,31 @@ public class ControlActivity extends Activity {
                 "lockscreen_effect_sound",
                 effectSoundTiming,
                 null));
+        LinearLayout hintTiming = verticalGroup();
+        hintTiming.addView(timeWindowControl("Hint active hours",
+                OverlayPrefs.UNLOCK_HINT_TIME_ENABLED,
+                OverlayPrefs.UNLOCK_HINT_TIME_START,
+                OverlayPrefs.UNLOCK_HINT_TIME_END));
+
+        LinearLayout hintSoundTiming = verticalGroup();
+        hintSoundTiming.addView(timeWindowControl("Hint sound active hours",
+                OverlayPrefs.UNLOCK_HINT_SOUND_TIME_ENABLED,
+                OverlayPrefs.UNLOCK_HINT_SOUND_TIME_START,
+                OverlayPrefs.UNLOCK_HINT_SOUND_TIME_END));
+
+        LinearLayout hintExtras = verticalGroup();
+        hintExtras.addView(toggleWithAutomation("Hint sounds",
+                OverlayPrefs.UNLOCK_HINT_SOUND_ENABLED,
+                true,
+                "lockscreen_hint_sound",
+                hintSoundTiming,
+                null));
+        effectExtras.addView(toggleWithAutomation("Unlock hints",
+                OverlayPrefs.UNLOCK_HINT_ENABLED,
+                true,
+                "lockscreen_hint",
+                hintTiming,
+                hintExtras));
         effectExtras.addView(toggleWithAutomation("Lock effect sound",
                 OverlayPrefs.LOCK_SOUND_ENABLED,
                 true,

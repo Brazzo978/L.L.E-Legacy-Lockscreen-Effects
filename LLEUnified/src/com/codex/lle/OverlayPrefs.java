@@ -34,6 +34,14 @@ final class OverlayPrefs {
     static final String UNLOCK_EFFECT_TIME_START = "unlock_effect_time_start";
     static final String UNLOCK_EFFECT_TIME_END = "unlock_effect_time_end";
     static final String UNLOCK_EFFECT_SOUND_ENABLED = "unlock_effect_sound_enabled";
+    static final String UNLOCK_HINT_ENABLED = "unlock_hint_enabled";
+    static final String UNLOCK_HINT_TIME_ENABLED = "unlock_hint_time_enabled";
+    static final String UNLOCK_HINT_TIME_START = "unlock_hint_time_start";
+    static final String UNLOCK_HINT_TIME_END = "unlock_hint_time_end";
+    static final String UNLOCK_HINT_SOUND_ENABLED = "unlock_hint_sound_enabled";
+    static final String UNLOCK_HINT_SOUND_TIME_ENABLED = "unlock_hint_sound_time_enabled";
+    static final String UNLOCK_HINT_SOUND_TIME_START = "unlock_hint_sound_time_start";
+    static final String UNLOCK_HINT_SOUND_TIME_END = "unlock_hint_sound_time_end";
     static final String LLE_AUDIO_ROUTE_MEDIA = "lle_audio_route_media";
     static final String UNLOCK_EFFECT_SOUND_TIME_ENABLED =
             "unlock_effect_sound_time_enabled";
@@ -431,6 +439,24 @@ final class OverlayPrefs {
                 UNLOCK_EFFECT_SOUND_TIME_ENABLED,
                 UNLOCK_EFFECT_SOUND_TIME_START,
                 UNLOCK_EFFECT_SOUND_TIME_END);
+    }
+
+    static boolean unlockHintAllowedNow(Context context) {
+        return get(context).getBoolean(UNLOCK_HINT_ENABLED, true)
+                && timeWindowAllows(context,
+                UNLOCK_HINT_TIME_ENABLED,
+                UNLOCK_HINT_TIME_START,
+                UNLOCK_HINT_TIME_END);
+    }
+
+    static boolean unlockHintSoundAllowedNow(Context context) {
+        return unlockHintAllowedNow(context)
+                && get(context).getBoolean(UNLOCK_HINT_SOUND_ENABLED, true)
+                && timeWindowAllows(context,
+                UNLOCK_HINT_SOUND_TIME_ENABLED,
+                UNLOCK_HINT_SOUND_TIME_START,
+                UNLOCK_HINT_SOUND_TIME_END)
+                && unlockEffectSoundAllowedNow(context);
     }
 
     static boolean lockscreenLockSoundAllowedNow(Context context) {
