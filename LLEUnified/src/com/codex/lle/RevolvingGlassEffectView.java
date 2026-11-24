@@ -477,6 +477,15 @@ public final class RevolvingGlassEffectView extends GLSurfaceView
         private int edgeVertexCount;
 
         private int program;
+        private int positionAttribute;
+        private int uvAttribute;
+        private int mapUniform;
+        private int angleUniform;
+        private int modeUniform;
+        private int flatUniform;
+        private int scaleUniform;
+        private int alphaUniform;
+        private int texelUniform;
         private int primaryTexture;
         private int secondaryTexture;
         private int primaryTextureWidth = 1;
@@ -485,11 +494,22 @@ public final class RevolvingGlassEffectView extends GLSurfaceView
         private volatile int uploadedSecondarySerial = -1;
         private boolean firstFrame;
         private volatile boolean needsFrame;
+        private boolean failed;
 
         @Override public void onSurfaceCreated(GL10 gl, EGLConfig config) {
+            if (destroyed || failed) return;
             try {
                 releaseGl();
                 program = createProgram(workshopVertex(), workshopFragment());
+                positionAttribute = GLES20.glGetAttribLocation(program, "aPosition");
+                uvAttribute = GLES20.glGetAttribLocation(program, "aUv");
+                mapUniform = GLES20.glGetUniformLocation(program, "uMap");
+                angleUniform = GLES20.glGetUniformLocation(program, "uAngle");
+                modeUniform = GLES20.glGetUniformLocation(program, "uMode");
+                flatUniform = GLES20.glGetUniformLocation(program, "uFlat");
+                scaleUniform = GLES20.glGetUniformLocation(program, "uScale");
+                alphaUniform = GLES20.glGetUniformLocation(program, "uAlpha");
+                texelUniform = GLES20.glGetUniformLocation(program, "uTexel");
                 GLES20.glEnable(GLES20.GL_BLEND);
                 GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
                 GLES20.glEnable(GLES20.GL_DEPTH_TEST);
@@ -498,18 +518,25 @@ public final class RevolvingGlassEffectView extends GLSurfaceView
                 firstFrame = false;
                 transition(STATE_SURFACE_READY, "GLES2 glass box ready");
             } catch (Throwable error) {
+                failed = true;
                 fail(error, "surface creation failed");
             }
         }
 
         @Override public void onSurfaceChanged(GL10 gl, int width, int height) {
-            GLES20.glViewport(0, 0, Math.max(1, width), Math.max(1, height));
-            rebuildCardGeometry(Math.max(1, width), Math.max(1, height));
-            if (program != 0) uploadIfNeeded();
+            if (destroyed || failed) return;
+            try {
+                GLES20.glViewport(0, 0, Math.max(1, width), Math.max(1, height));
+                rebuildCardGeometry(Math.max(1, width), Math.max(1, height));
+                if (program != 0) uploadIfNeeded();
+            } catch (Throwable error) {
+                failed = true;
+                fail(error, "surface resize failed");
+            }
         }
 
         @Override public void onDrawFrame(GL10 gl) {
-            if (destroyed || program == 0) return;
+            if (destroyed || failed || program == 0) return;
             try {
                 uploadIfNeeded();
                 RevolvingGlassScene.Frame frame;
@@ -528,6 +555,7 @@ public final class RevolvingGlassEffectView extends GLSurfaceView
                 }
                 if (needsFrame) scheduleVsync();
             } catch (Throwable error) {
+                failed = true;
                 fail(error, "draw failed");
             }
         }
@@ -621,27 +649,25 @@ public final class RevolvingGlassEffectView extends GLSurfaceView
                 float scale, float alpha) {
             if (vertices == null || vertexCount <= 0) return;
             GLES20.glUseProgram(program);
-            int position = GLES20.glGetAttribLocation(program, "aPosition");
-            int uv = GLES20.glGetAttribLocation(program, "aUv");
             vertices.position(0);
-            GLES20.glEnableVertexAttribArray(position);
-            GLES20.glVertexAttribPointer(position, 3, GLES20.GL_FLOAT, false, 20, vertices);
+            GLES20.glEnableVertexAttribArray(positionAttribute);
+            GLES20.glVertexAttribPointer(positionAttribute, 3, GLES20.GL_FLOAT, false, 20, vertices);
             vertices.position(3);
-            GLES20.glEnableVertexAttribArray(uv);
-            GLES20.glVertexAttribPointer(uv, 2, GLES20.GL_FLOAT, false, 20, vertices);
+            GLES20.glEnableVertexAttribArray(uvAttribute);
+            GLES20.glVertexAttribPointer(uvAttribute, 2, GLES20.GL_FLOAT, false, 20, vertices);
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture);
-            GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uMap"), 0);
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uAngle"), angle);
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uMode"), mode);
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uFlat"), flat);
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uScale"), scale);
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uAlpha"), alpha);
-            GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "uTexel"),
+            GLES20.glUniform1i(mapUniform, 0);
+            GLES20.glUniform1f(angleUniform, angle);
+            GLES20.glUniform1f(modeUniform, mode);
+            GLES20.glUniform1f(flatUniform, flat);
+            GLES20.glUniform1f(scaleUniform, scale);
+            GLES20.glUniform1f(alphaUniform, alpha);
+            GLES20.glUniform2f(texelUniform,
                     1f / primaryTextureWidth, 1f / primaryTextureHeight);
             GLES20.glDrawArrays(primitive, 0, vertexCount);
-            GLES20.glDisableVertexAttribArray(position);
-            GLES20.glDisableVertexAttribArray(uv);
+            GLES20.glDisableVertexAttribArray(positionAttribute);
+            GLES20.glDisableVertexAttribArray(uvAttribute);
         }
 
         private void rebuildCardGeometry(int surfaceWidth, int surfaceHeight) {

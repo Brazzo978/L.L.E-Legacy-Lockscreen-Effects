@@ -103,6 +103,16 @@ public final class LgWhiteHoleEffectView extends View
     private float heldAbsorbRadius;
     private float requestedAbsorbRadius;
     private UnlockEffectReadiness.ReadinessListener readinessListener;
+    private float affordanceX;
+    private float affordanceY;
+    private final Runnable affordanceStart = new Runnable() {
+        @Override public void run() {
+            if (destroyed || !ready() || gestureActive
+                    || !OverlayPrefs.unlockHintAllowedNow(getContext())) return;
+            beginGesture(affordanceX, affordanceY);
+            postDelayed(affordanceRelease, AFFORDANCE_HOLD_MS);
+        }
+    };
     private final Runnable affordanceRelease = new Runnable() {
         @Override public void run() {
             if (!destroyed) finishGesture(false);
@@ -145,6 +155,7 @@ public final class LgWhiteHoleEffectView extends View
 
     @Override public void beginGesture(float x, float y) {
         if (destroyed || !ready()) return;
+        removeCallbacks(affordanceStart);
         removeCallbacks(affordanceRelease);
         gestureActive = true;
         terminalStartedAt = 0L;
@@ -190,6 +201,7 @@ public final class LgWhiteHoleEffectView extends View
     }
 
     @Override public void resetEffect() {
+        removeCallbacks(affordanceStart);
         removeCallbacks(affordanceRelease);
         gestureActive = false;
         terminalStartedAt = 0L;
@@ -210,17 +222,12 @@ public final class LgWhiteHoleEffectView extends View
 
     @Override public void showUnlockAffordance(Rect rect, long delayMs) {
         if (destroyed || !ready()) return;
-        Rect safe = rect != null && rect.width() > 0 && rect.height() > 0
+        Rect safe = rect != null && !rect.isEmpty()
                 ? rect : new Rect(0, 0, Math.max(1, getWidth()), Math.max(1, getHeight()));
-        final float x = safe.exactCenterX();
-        final float y = safe.exactCenterY();
-        postDelayed(new Runnable() {
-            @Override public void run() {
-                if (destroyed) return;
-                beginGesture(x, y);
-                postDelayed(affordanceRelease, AFFORDANCE_HOLD_MS);
-            }
-        }, Math.max(0L, delayMs));
+        affordanceX = safe.exactCenterX();
+        affordanceY = safe.exactCenterY();
+        removeCallbacks(affordanceStart);
+        postDelayed(affordanceStart, Math.max(0L, delayMs));
     }
 
     @Override public boolean hasBackgroundSourceBitmap() {
@@ -291,6 +298,7 @@ public final class LgWhiteHoleEffectView extends View
 
     @Override public void destroy() {
         if (destroyed) return;
+        removeCallbacks(affordanceStart);
         removeCallbacks(affordanceRelease);
         destroyed = true;
         releaseLockscreen();

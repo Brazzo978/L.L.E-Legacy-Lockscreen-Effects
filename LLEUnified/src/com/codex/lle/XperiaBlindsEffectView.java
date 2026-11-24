@@ -71,7 +71,8 @@ public final class XperiaBlindsEffectView extends View implements UnlockEffectRe
     private final Runnable affordanceBegin = new Runnable() {
         @Override
         public void run() {
-            if (!destroyed) {
+            if (!destroyed && !gestureActive
+                    && OverlayPrefs.unlockHintAllowedNow(getContext())) {
                 beginGestureInternal(affordanceX, affordanceY, true);
                 postDelayed(affordanceRelease, workshop.intValue("hint_hold_ms"));
             }

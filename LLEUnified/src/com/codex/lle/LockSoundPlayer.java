@@ -128,6 +128,8 @@ final class LockSoundPlayer {
                     effectSounds[OverlayPrefs.EFFECT_S3_RIPPLE_NATIVE];
             effectSounds[OverlayPrefs.EFFECT_STONE_SKIPPING] =
                     effectSounds[OverlayPrefs.EFFECT_S3_RIPPLE_NATIVE];
+            effectSounds[OverlayPrefs.EFFECT_RIPPLE_INK] =
+                    effectSounds[OverlayPrefs.EFFECT_S3_RIPPLE_NATIVE];
             effectSounds[OverlayPrefs.EFFECT_TABS_BLIND] =
                     load(R.raw.blind_lock);
             effectSounds[OverlayPrefs.EFFECT_S5_POPPING_COLOURS] =

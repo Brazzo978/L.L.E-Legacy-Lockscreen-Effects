@@ -94,7 +94,8 @@ public final class LgLightParticleEffectView extends View
 
     private final Runnable affordanceStart = new Runnable() {
         @Override public void run() {
-            if (destroyed || !hasBackgroundSourceBitmap()) return;
+            if (destroyed || !hasBackgroundSourceBitmap() || gestureActive
+                    || !OverlayPrefs.unlockHintAllowedNow(getContext())) return;
             beginGestureInternal(pendingAffordanceX, pendingAffordanceY, true);
             postDelayed(affordanceRelease, AFFORDANCE_HOLD_MS);
         }
@@ -539,14 +540,16 @@ public final class LgLightParticleEffectView extends View
     }
 
     private void playSound(int soundId) {
-        if (soundId == 0 || destroyed
-                || !OverlayPrefs.unlockEffectSoundAllowedNow(getContext())
-                || (hintGestureActive
-                && !OverlayPrefs.unlockHintSoundAllowedNow(getContext()))) return;
+        if (soundId == 0 || destroyed) return;
+        boolean hint = hintGestureActive;
+        if (hint ? !OverlayPrefs.unlockHintSoundAllowedNow(getContext())
+                : !OverlayPrefs.unlockEffectSoundAllowedNow(getContext())) return;
         synchronized (soundLock) {
             if (destroyed) return;
             if (!loadedSoundIds.contains(soundId)) {
-                pendingSoundIds.add(soundId);
+                // An automatic cue is tied to the animation and can outlive its timer
+                // or lockscreen session if replayed after the sample loads.
+                if (!hint) pendingSoundIds.add(soundId);
                 return;
             }
             soundPool.play(soundId, 1f, 1f, 1, 0, 1f);

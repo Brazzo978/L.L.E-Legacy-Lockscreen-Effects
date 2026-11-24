@@ -411,6 +411,7 @@ public final class LgPixelateEffectView extends FrameLayout
         private int secondarySerial;
         private int uploadedSecondarySerial = -1;
         private boolean destroyed;
+        private boolean failed;
         private boolean paused;
         private boolean hfr;
         private float speed = 1f;
@@ -551,7 +552,7 @@ public final class LgPixelateEffectView extends FrameLayout
         }
 
         @Override public void onSurfaceCreated(GL10 ignored, EGLConfig config) {
-            if (destroyed) return;
+            if (destroyed || failed) return;
             try {
                 releaseGl();
                 revealProgram = program(REVEAL_VERTEX, REVEAL_FRAGMENT);
@@ -580,17 +581,21 @@ public final class LgPixelateEffectView extends FrameLayout
         }
 
         @Override public void onSurfaceChanged(GL10 ignored, int newWidth, int newHeight) {
-            if (destroyed || newWidth <= 0 || newHeight <= 0) return;
-            width = newWidth;
-            height = newHeight;
-            GLES20.glViewport(0, 0, width, height);
-            rebuildMesh();
-            uploadIfNeeded();
-            ready();
+            if (destroyed || failed || newWidth <= 0 || newHeight <= 0) return;
+            try {
+                width = newWidth;
+                height = newHeight;
+                GLES20.glViewport(0, 0, width, height);
+                rebuildMesh();
+                uploadIfNeeded();
+                ready();
+            } catch (Throwable error) {
+                fail(error, "surface resize failed");
+            }
         }
 
         @Override public void onDrawFrame(GL10 ignored) {
-            if (destroyed || revealProgram == 0 || meshProgram == 0
+            if (destroyed || failed || revealProgram == 0 || meshProgram == 0
                     || width <= 0 || height <= 0) {
                 return;
             }
@@ -647,7 +652,10 @@ public final class LgPixelateEffectView extends FrameLayout
                     if (primaryRaw && primaryRawFile != null) {
                         Argb8888BitmapStore.MappedImage image =
                                 Argb8888BitmapStore.map(primaryRawFile);
-                        if (image != null) try {
+                        if (image == null) {
+                            throw new IllegalStateException("Pixelate raw background mapping failed");
+                        }
+                        try {
                             primaryTexture = rawUpload(image);
                             primaryWidth = image.width;
                             primaryHeight = image.height;
@@ -660,6 +668,10 @@ public final class LgPixelateEffectView extends FrameLayout
                         primaryWidth = primaryBitmap.getWidth();
                         primaryHeight = primaryBitmap.getHeight();
                         primaryReady = primaryTexture != 0;
+                    }
+                    if ((primaryRaw && primaryRawFile != null || primaryBitmap != null)
+                            && !primaryReady) {
+                        throw new IllegalStateException("Pixelate background texture upload failed");
                     }
                     uploadedPrimarySerial = primarySerial;
                 }
@@ -810,6 +822,7 @@ public final class LgPixelateEffectView extends FrameLayout
         }
 
         private void fail(final Throwable error, final String detail) {
+            failed = true;
             clear();
             GLES20.glFinish();
             post(new Runnable() {

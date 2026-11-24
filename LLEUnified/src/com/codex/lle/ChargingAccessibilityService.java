@@ -952,6 +952,7 @@ public class ChargingAccessibilityService extends AccessibilityService
                     captureTesterPreLockFrame();
                 }
                 cancelUnlockAffordanceDispatch(false, "screen_off");
+                cancelBufferedReadinessGesture("screen_off", false);
                 clearGlobalActionsSuppression("screen_off", false);
                 clearActiveRuntimeBlock("screen_off");
                 playLockSoundForScreenOff();
@@ -987,6 +988,7 @@ public class ChargingAccessibilityService extends AccessibilityService
                 clearLockCycleSafetyBypass("user_present");
                 screenOffTransitionPending = false;
                 cancelUnlockAffordanceDispatch(false, "user_present");
+                cancelBufferedReadinessGesture("user_present", false);
                 clearGlobalActionsSuppression("user_present", false);
                 clearActiveRuntimeBlock("user_present");
                 handler.removeCallbacks(timeWindowRefreshRunnable);
@@ -9068,6 +9070,9 @@ public class ChargingAccessibilityService extends AccessibilityService
             evaluateVisibility("gesture_blocked_surface");
             return false;
         }
+        // Readiness refresh can replay buffered input synchronously. Only the new DOWN
+        // may own the gesture once the renderer is ready.
+        cancelBufferedReadinessGesture("superseded_down", false);
         // A visible native affordance owns the same physics scene as the real gesture.
         // Re-parking an already attached renderer here sends clear + screen-off and can
         // race the following ACTION_DOWN on the GL thread, leaving only the touch sound.
@@ -9141,9 +9146,8 @@ public class ChargingAccessibilityService extends AccessibilityService
         return displayState == Display.STATE_UNKNOWN || displayState == Display.STATE_ON;
     }
 
-        private boolean bufferUnlockEffectGestureDown(float screenX, float screenY, int effect,
+    private boolean bufferUnlockEffectGestureDown(float screenX, float screenY, int effect,
             float pressure, int toolType) {
-        cancelBufferedReadinessGesture("superseded_down", false);
         bufferedReadinessGestureActive = true;
         readinessFallbackGestureActive = false;
         bufferedReadinessEffect = effect;

@@ -104,6 +104,16 @@ public final class LgDewdropEffectView extends View
     private float terminalStartRadius;
     private int animationGeneration;
     private ReadinessListener readinessListener;
+    private float affordanceX;
+    private float affordanceY;
+    private final Runnable affordanceStart = new Runnable() {
+        @Override public void run() {
+            if (destroyed || !hasBackgroundSourceBitmap() || gestureActive
+                    || !OverlayPrefs.unlockHintAllowedNow(getContext())) return;
+            beginGestureInternal(affordanceX, affordanceY, true);
+            postDelayed(affordanceRelease, AFFORDANCE_HOLD_MS);
+        }
+    };
     private final Runnable affordanceRelease = new Runnable() {
         @Override public void run() {
             if (!destroyed && stage == STAGE_ACTIVE) finishGesture(false);
@@ -157,6 +167,7 @@ public final class LgDewdropEffectView extends View
         setAlpha(1f);
         setScaleX(1f);
         setScaleY(1f);
+        removeCallbacks(affordanceStart);
         removeCallbacks(affordanceRelease);
         gestureActive = true;
         stage = STAGE_ACTIVE;
@@ -203,6 +214,7 @@ public final class LgDewdropEffectView extends View
     @Override public void resetEffect() {
         animationGeneration++;
         animate().cancel();
+        removeCallbacks(affordanceStart);
         removeCallbacks(affordanceRelease);
         gestureActive = false;
         hintGestureActive = false;
@@ -225,15 +237,12 @@ public final class LgDewdropEffectView extends View
 
     @Override public void showUnlockAffordance(Rect rect, long delayMs) {
         if (destroyed || !hasBackgroundSourceBitmap()) return;
-        final Rect safe = rect != null && rect.width() > 0 && rect.height() > 0
+        Rect safe = rect != null && !rect.isEmpty()
                 ? rect : new Rect(0, 0, Math.max(1, getWidth()), Math.max(1, getHeight()));
-        postDelayed(new Runnable() {
-            @Override public void run() {
-                if (destroyed) return;
-                beginGestureInternal(safe.exactCenterX(), safe.exactCenterY(), true);
-                postDelayed(affordanceRelease, AFFORDANCE_HOLD_MS);
-            }
-        }, Math.max(0L, delayMs));
+        affordanceX = safe.exactCenterX();
+        affordanceY = safe.exactCenterY();
+        removeCallbacks(affordanceStart);
+        postDelayed(affordanceStart, Math.max(0L, delayMs));
     }
 
     @Override public boolean hasBackgroundSourceBitmap() {
@@ -291,6 +300,7 @@ public final class LgDewdropEffectView extends View
         animationGeneration++;
         animate().cancel();
         destroyed = true;
+        removeCallbacks(affordanceStart);
         removeCallbacks(affordanceRelease);
         releaseUnderlay();
         if (holeTexture != null && !holeTexture.isRecycled()) holeTexture.recycle();
@@ -477,15 +487,19 @@ public final class LgDewdropEffectView extends View
     }
 
     private void playSound(int soundId) {
-        if (soundId == 0 || destroyed
-                || (hintGestureActive
-                && !OverlayPrefs.unlockHintSoundAllowedNow(getContext()))) return;
+        if (soundId == 0 || destroyed) return;
+        boolean hint = hintGestureActive;
+        if (hint ? !OverlayPrefs.unlockHintSoundAllowedNow(getContext())
+                : !OverlayPrefs.unlockEffectSoundAllowedNow(getContext())) return;
         synchronized (soundLock) {
-            if (loadedSoundIds.contains(soundId)) {
-                soundPool.play(soundId, 1f, 1f, 1, 0, 1f);
-            } else {
-                pendingSoundIds.add(soundId);
+            if (destroyed) return;
+            if (!loadedSoundIds.contains(soundId)) {
+                // An automatic cue is tied to the animation and can outlive its timer
+                // or lockscreen session if replayed after the sample loads.
+                if (!hint) pendingSoundIds.add(soundId);
+                return;
             }
+            soundPool.play(soundId, 1f, 1f, 1, 0, 1f);
         }
     }
 
@@ -493,7 +507,8 @@ public final class LgDewdropEffectView extends View
         synchronized (soundLock) {
             if (destroyed) return;
             if (status == 0) loadedSoundIds.add(soundId);
-            if (status == 0 && pendingSoundIds.remove(soundId)) {
+            if (status == 0 && pendingSoundIds.remove(soundId)
+                    && OverlayPrefs.unlockEffectSoundAllowedNow(getContext())) {
                 pool.play(soundId, 1f, 1f, 1, 0, 1f);
             } else if (status != 0) {
                 pendingSoundIds.remove(soundId);
