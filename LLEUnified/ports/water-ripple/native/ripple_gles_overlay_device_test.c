@@ -98,6 +98,7 @@ int main(void) {
     EGLContext context = EGL_NO_CONTEXT;
     LleRippleGles gles;
     LleRippleOverlay overlay;
+    LleRippleSurface density = {0};
     memset(&gles, 0, sizeof(gles));
     memset(&overlay, 0, sizeof(overlay));
 
@@ -273,6 +274,75 @@ int main(void) {
         goto cleanup;
     }
 
+    // Reject uninitialized static draws and out-of-range indices before upload.
+    LleRippleRenderArgs fixed = render;
+    fixed.vertices = NULL;
+    fixed.indices = NULL;
+    if (lle_ripple_gles_render_normal_variant(&gles, &overlay,
+            LLE_RIPPLE_NORMAL_COMPOSITE_TRANSPARENT_DELTA,
+            &fixed, &options, error, sizeof(error))) {
+        fprintf(stderr, "FAIL static mesh accepted before upload\n");
+        goto cleanup;
+    }
+    const uint16_t first_index = indices[0];
+    indices[0] = VERTEX_COUNT;
+    bool accepted_bad_mesh = lle_ripple_overlay_upload_static_mesh(&overlay,
+            vertices, VERTEX_COUNT * 3, indices, INDEX_COUNT, error, sizeof(error));
+    indices[0] = first_index;
+    if (accepted_bad_mesh || !lle_ripple_overlay_upload_static_mesh(&overlay,
+            vertices, VERTEX_COUNT * 3, indices, INDEX_COUNT, error, sizeof(error))) {
+        fprintf(stderr, "FAIL fixed mesh upload or bounds: %s\n", error);
+        goto cleanup;
+    }
+
+    if (!lle_ripple_gles_create_surface(&density, TEST_WIDTH, TEST_HEIGHT,
+            error, sizeof(error))) {
+        fprintf(stderr, "FAIL density fixture: %s\n", error);
+        goto cleanup;
+    }
+    lle_ripple_gles_clear_surface(&density, 0.4f, 0.25f, 0.15f, 1.0f);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    uint8_t fixed_pixels[sizeof(pixels)];
+    for (int mode = 0; mode <= 1; ++mode) {
+        render.with_ink = mode != 0;
+        render.density = &density;
+        render.clear_ink = 0.001f;
+        render.ink_red = 35.f / 255.f;
+        render.ink_green = 35.f / 255.f;
+        render.ink_blue = 85.f / 255.f;
+        render.ink_intensity_a = 0.02f;
+        render.ink_intensity_b = 1.f;
+
+        fixed = render;
+        fixed.vertices = NULL;
+        fixed.indices = NULL;
+        glClear(GL_COLOR_BUFFER_BIT);
+        if (!lle_ripple_gles_render_normal_variant(&gles, &overlay,
+                LLE_RIPPLE_NORMAL_COMPOSITE_TRANSPARENT_DELTA,
+                &render, &options, error, sizeof(error))) {
+            fprintf(stderr, "FAIL dynamic mesh reference (ink=%d): %s\n", mode, error);
+            goto cleanup;
+        }
+        glReadPixels(0, 0, TEST_WIDTH, TEST_HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        if (glGetError() != GL_NO_ERROR || pixels_are_zero(pixels)) {
+            fprintf(stderr, "FAIL dynamic mesh reference pixels (ink=%d)\n", mode);
+            goto cleanup;
+        }
+        glClear(GL_COLOR_BUFFER_BIT);
+        if (!lle_ripple_gles_render_normal_variant(&gles, &overlay,
+                LLE_RIPPLE_NORMAL_COMPOSITE_TRANSPARENT_DELTA,
+                &fixed, &options, error, sizeof(error))) {
+            fprintf(stderr, "FAIL static mesh draw (ink=%d): %s\n", mode, error);
+            goto cleanup;
+        }
+        glReadPixels(0, 0, TEST_WIDTH, TEST_HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, fixed_pixels);
+        if (glGetError() != GL_NO_ERROR || memcmp(pixels, fixed_pixels, sizeof(pixels)) != 0) {
+            fprintf(stderr, "FAIL static mesh changed pixels (ink=%d)\n", mode);
+            goto cleanup;
+        }
+    }
+    puts("PASS static mesh matches dynamic mesh byte for byte in water and ink modes");
+
     printf(
             "PASS overlay formula=vec4(mask*SamsungResult,mask) defaults=%.3f/%.3f/%.3f "
             "flatNonzero=0 impulseNonzero=%u centerNonzero=%u borderNonzero=%u "
@@ -290,6 +360,7 @@ int main(void) {
 cleanup:
     if (display != EGL_NO_DISPLAY && context != EGL_NO_CONTEXT
             && eglGetCurrentContext() == context) {
+        lle_ripple_gles_destroy_surface(&density);
         lle_ripple_overlay_destroy(&overlay);
         lle_ripple_gles_destroy(&gles);
         (void) eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);

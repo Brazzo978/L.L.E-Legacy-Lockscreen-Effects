@@ -8,11 +8,6 @@
 #include <stdio.h>
 #include <string.h>
 
-typedef struct OverlayMeshLocations {
-    GLint position;
-    GLint heights;
-} OverlayMeshLocations;
-
 static void set_error(char *error, size_t error_size, const char *format, ...) {
     if (error == NULL || error_size == 0) {
         return;
@@ -155,7 +150,38 @@ void lle_ripple_overlay_destroy(LleRippleOverlay *overlay) {
     if (overlay->ink_program != 0) {
         glDeleteProgram(overlay->ink_program);
     }
+    glDeleteBuffers(1, &overlay->static_position_vbo);
+    glDeleteBuffers(1, &overlay->static_index_ibo);
     lle_ripple_overlay_abandon(overlay);
+}
+
+static bool find_locations(
+        GLuint program, bool with_ink, LleRippleOverlayLocations *locations) {
+    locations->position = glGetAttribLocation(program, "aPosition");
+    locations->heights = glGetAttribLocation(program, "aHeights");
+    locations->mesh_width = glGetUniformLocation(program, "uMESH_SIZE_WIDTH");
+    locations->mesh_height = glGetUniformLocation(program, "uMESH_SIZE_HEIGHT");
+    locations->detail_width = glGetUniformLocation(program, "uNUM_DETAILS_WIDTH");
+    locations->detail_height = glGetUniformLocation(program, "uNUM_DETAILS_HEIGHT");
+    locations->refraction = glGetUniformLocation(program, "uRefractiveIndex");
+    locations->mvp = glGetUniformLocation(program, "uMVPMatrix");
+    locations->alpha_ratio = glGetUniformLocation(program, "alphaRatio1");
+    locations->fresnel = glGetUniformLocation(program, "fresnelRatio");
+    locations->specular = glGetUniformLocation(program, "specularRatio");
+    locations->exponent = glGetUniformLocation(program, "exponent");
+    locations->viewport_height = glGetUniformLocation(program, "viewportHeight");
+    locations->mask_low = glGetUniformLocation(program, "uOverlayMaskLow");
+    locations->mask_high = glGetUniformLocation(program, "uOverlayMaskHigh");
+    locations->opacity = glGetUniformLocation(program, "uOverlayOpacity");
+    locations->background = glGetUniformLocation(program, "sBGTexture");
+    locations->water = glGetUniformLocation(program, "sWaterTexture");
+    if (with_ink) {
+        locations->ink_scale = glGetUniformLocation(program, "Scale");
+        locations->ink_color = glGetUniformLocation(program, "ink_color");
+        locations->ink_intensity = glGetUniformLocation(program, "intensity");
+        locations->density = glGetUniformLocation(program, "Density");
+    }
+    return locations->position >= 0 && locations->heights >= 0 && locations->mvp >= 0;
 }
 
 bool lle_ripple_overlay_init(
@@ -186,6 +212,12 @@ bool lle_ripple_overlay_init(
         lle_ripple_overlay_destroy(overlay);
         return false;
     }
+    if (!find_locations(overlay->normal_program, false, &overlay->normal_locations)
+            || !find_locations(overlay->ink_program, true, &overlay->ink_locations)) {
+        set_error(error, error_size, "overlay shader locations are inactive");
+        lle_ripple_overlay_destroy(overlay);
+        return false;
+    }
     if (!capture_gl_error("lle_ripple_overlay_init", error, error_size)) {
         lle_ripple_overlay_destroy(overlay);
         return false;
@@ -204,16 +236,73 @@ static bool valid_overlay_options(const LleRippleOverlayOptions *options) {
             && options->opacity <= 1.0f;
 }
 
-static bool valid_render_args(const LleRippleRenderArgs *args) {
+static bool valid_mesh(const float *vertices, GLsizei vertex_float_count,
+        const uint16_t *indices, GLsizei index_count) {
+    if (vertices == NULL || indices == NULL || vertex_float_count <= 0
+            || vertex_float_count % 3 != 0 || index_count <= 0) {
+        return false;
+    }
+    const GLsizei vertex_count = vertex_float_count / 3;
+    for (GLsizei index = 0; index < index_count; ++index) {
+        if ((GLsizei) indices[index] >= vertex_count) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool lle_ripple_overlay_upload_static_mesh(
+        LleRippleOverlay *overlay,
+        const float *vertices,
+        GLsizei vertex_float_count,
+        const uint16_t *indices,
+        GLsizei index_count,
+        char *error,
+        size_t error_size) {
+    if (overlay == NULL || overlay->normal_program == 0
+            || overlay->static_position_vbo != 0 || overlay->static_index_ibo != 0
+            || !valid_mesh(vertices, vertex_float_count, indices, index_count)) {
+        set_error(error, error_size, "invalid static ripple mesh");
+        return false;
+    }
+
+    clear_error(error, error_size);
+    drain_gl_errors();
+    GLuint buffers[2] = {0, 0};
+    glGenBuffers(2, buffers);
+    if (buffers[0] == 0 || buffers[1] == 0) {
+        glDeleteBuffers(2, buffers);
+        set_error(error, error_size, "static ripple buffers unavailable");
+        return false;
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, buffers[0]);
+    glBufferData(GL_ARRAY_BUFFER,
+            (GLsizeiptr) vertex_float_count * (GLsizeiptr) sizeof(float),
+            vertices, GL_STATIC_DRAW);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffers[1]);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER,
+            (GLsizeiptr) index_count * (GLsizeiptr) sizeof(uint16_t),
+            indices, GL_STATIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    if (!capture_gl_error("static ripple mesh upload", error, error_size)) {
+        glDeleteBuffers(2, buffers);
+        return false;
+    }
+
+    overlay->static_position_vbo = buffers[0];
+    overlay->static_index_ibo = buffers[1];
+    overlay->static_vertex_float_count = vertex_float_count;
+    overlay->static_index_count = index_count;
+    return true;
+}
+
+static bool valid_render_args(
+        const LleRippleOverlay *overlay, const LleRippleRenderArgs *args) {
     if (args == NULL
-            || args->vertices == NULL
             || args->heights == NULL
-            || args->indices == NULL
             || args->mvp == NULL
-            || args->vertex_float_count <= 0
             || args->height_float_count != args->vertex_float_count
-            || args->vertex_float_count % 3 != 0
-            || args->index_count <= 0
             || args->viewport_width <= 0
             || args->viewport_height <= 0
             || args->mesh_width <= 0
@@ -226,24 +315,23 @@ static bool valid_render_args(const LleRippleRenderArgs *args) {
             || args->ink_blue <= 0.0f))) {
         return false;
     }
-    const GLsizei vertex_count = args->vertex_float_count / 3;
-    for (GLsizei index = 0; index < args->index_count; ++index) {
-        if ((GLsizei) args->indices[index] >= vertex_count) {
-            return false;
-        }
+    if (args->vertices == NULL && args->indices == NULL) {
+        return overlay->static_position_vbo != 0 && overlay->static_index_ibo != 0
+                && args->vertex_float_count == overlay->static_vertex_float_count
+                && args->index_count == overlay->static_index_count;
     }
-    return true;
+    return valid_mesh(args->vertices, args->vertex_float_count, args->indices, args->index_count);
 }
 
-static void bind_sampler(GLuint program, const char *name, GLenum unit, GLuint texture) {
+static void bind_sampler(GLint location, GLenum unit, GLuint texture) {
     glActiveTexture(unit);
     glBindTexture(GL_TEXTURE_2D, texture);
-    glUniform1i(glGetUniformLocation(program, name), (GLint) (unit - GL_TEXTURE0));
+    glUniform1i(location, (GLint) (unit - GL_TEXTURE0));
 }
 
-static void cleanup_mesh(OverlayMeshLocations locations) {
-    glDisableVertexAttribArray((GLuint) locations.heights);
-    glDisableVertexAttribArray((GLuint) locations.position);
+static void cleanup_mesh(const LleRippleOverlayLocations *locations) {
+    glDisableVertexAttribArray((GLuint) locations->heights);
+    glDisableVertexAttribArray((GLuint) locations->position);
     for (int unit = 2; unit >= 0; --unit) {
         glActiveTexture((GLenum) (GL_TEXTURE0 + unit));
         glBindTexture(GL_TEXTURE_2D, 0);
@@ -266,7 +354,7 @@ static bool render_transparent_delta(
             || gles->index_ibo == 0
             || gles->background_texture == 0
             || gles->water_texture == 0
-            || !valid_render_args(args)
+            || !valid_render_args(overlay, args)
             || !valid_overlay_options(options)) {
         set_error(error, error_size, "invalid transparent ripple render state");
         return false;
@@ -276,80 +364,77 @@ static bool render_transparent_delta(
     drain_gl_errors();
     const GLuint program = args->with_ink
             ? overlay->ink_program : overlay->normal_program;
+    const LleRippleOverlayLocations *locations = args->with_ink
+            ? &overlay->ink_locations : &overlay->normal_locations;
+    const bool use_static_mesh = args->vertices == NULL;
+    const GLuint position_vbo = use_static_mesh ? overlay->static_position_vbo : gles->position_vbo;
+    const GLuint index_ibo = use_static_mesh ? overlay->static_index_ibo : gles->index_ibo;
     glViewport(0, 0, args->viewport_width, args->viewport_height);
     glUseProgram(program);
-    glUniform1f(glGetUniformLocation(program, "uMESH_SIZE_WIDTH"), (GLfloat) args->mesh_width);
-    glUniform1f(glGetUniformLocation(program, "uMESH_SIZE_HEIGHT"), (GLfloat) args->mesh_height);
-    glUniform1f(glGetUniformLocation(program, "uNUM_DETAILS_WIDTH"), (GLfloat) args->detail_width);
-    glUniform1f(glGetUniformLocation(program, "uNUM_DETAILS_HEIGHT"), (GLfloat) args->detail_height);
-    glUniform1f(glGetUniformLocation(program, "uRefractiveIndex"), args->refractive_index);
+    glUniform1f(locations->mesh_width, (GLfloat) args->mesh_width);
+    glUniform1f(locations->mesh_height, (GLfloat) args->mesh_height);
+    glUniform1f(locations->detail_width, (GLfloat) args->detail_width);
+    glUniform1f(locations->detail_height, (GLfloat) args->detail_height);
+    glUniform1f(locations->refraction, args->refractive_index);
 
-    OverlayMeshLocations locations;
-    locations.position = glGetAttribLocation(program, "aPosition");
-    locations.heights = glGetAttribLocation(program, "aHeights");
-    const GLint mvp = glGetUniformLocation(program, "uMVPMatrix");
-    if (locations.position < 0 || locations.heights < 0 || mvp < 0) {
-        set_error(error, error_size, "overlay-normal shader locations are inactive");
-        return false;
+    glUniformMatrix4fv(locations->mvp, 1, GL_FALSE, args->mvp);
+
+    if (!use_static_mesh) {
+        glBindBuffer(GL_ARRAY_BUFFER, position_vbo);
+        glBufferData(
+                GL_ARRAY_BUFFER,
+                (GLsizeiptr) args->vertex_float_count * (GLsizeiptr) sizeof(float),
+                args->vertices,
+                GL_DYNAMIC_DRAW);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, index_ibo);
+        glBufferData(
+                GL_ELEMENT_ARRAY_BUFFER,
+                (GLsizeiptr) args->index_count * (GLsizeiptr) sizeof(uint16_t),
+                args->indices,
+                GL_DYNAMIC_DRAW);
     }
-    glUniformMatrix4fv(mvp, 1, GL_FALSE, args->mvp);
-
-    glBindBuffer(GL_ARRAY_BUFFER, gles->position_vbo);
-    glBufferData(
-            GL_ARRAY_BUFFER,
-            (GLsizeiptr) args->vertex_float_count * (GLsizeiptr) sizeof(float),
-            args->vertices,
-            GL_DYNAMIC_DRAW);
     glBindBuffer(GL_ARRAY_BUFFER, gles->height_vbo);
     glBufferData(
             GL_ARRAY_BUFFER,
             (GLsizeiptr) args->height_float_count * (GLsizeiptr) sizeof(float),
             args->heights,
             GL_DYNAMIC_DRAW);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gles->index_ibo);
-    glBufferData(
-            GL_ELEMENT_ARRAY_BUFFER,
-            (GLsizeiptr) args->index_count * (GLsizeiptr) sizeof(uint16_t),
-            args->indices,
-            GL_DYNAMIC_DRAW);
-
-    glBindBuffer(GL_ARRAY_BUFFER, gles->height_vbo);
-    glVertexAttribPointer((GLuint) locations.heights, 3, GL_FLOAT, GL_FALSE, 0, (const void *) 0);
-    glEnableVertexAttribArray((GLuint) locations.heights);
-    glBindBuffer(GL_ARRAY_BUFFER, gles->position_vbo);
-    glVertexAttribPointer((GLuint) locations.position, 3, GL_FLOAT, GL_FALSE, 0, (const void *) 0);
-    glEnableVertexAttribArray((GLuint) locations.position);
+    glVertexAttribPointer((GLuint) locations->heights, 3, GL_FLOAT, GL_FALSE, 0, (const void *) 0);
+    glEnableVertexAttribArray((GLuint) locations->heights);
+    glBindBuffer(GL_ARRAY_BUFFER, position_vbo);
+    glVertexAttribPointer((GLuint) locations->position, 3, GL_FLOAT, GL_FALSE, 0, (const void *) 0);
+    glEnableVertexAttribArray((GLuint) locations->position);
 
     glUniform1f(
-            glGetUniformLocation(program, "alphaRatio1"),
+            locations->alpha_ratio,
             args->alpha_ratio_1 * args->reflection_ratio);
-    glUniform1f(glGetUniformLocation(program, "fresnelRatio"), args->fresnel_ratio);
-    glUniform1f(glGetUniformLocation(program, "specularRatio"), args->specular_ratio);
-    glUniform1f(glGetUniformLocation(program, "exponent"), args->exponent_ratio);
-    glUniform1f(glGetUniformLocation(program, "viewportHeight"), (GLfloat) args->viewport_height);
-    glUniform1f(glGetUniformLocation(program, "uOverlayMaskLow"), options->mask_low);
-    glUniform1f(glGetUniformLocation(program, "uOverlayMaskHigh"), options->mask_high);
-    glUniform1f(glGetUniformLocation(program, "uOverlayOpacity"), options->opacity);
+    glUniform1f(locations->fresnel, args->fresnel_ratio);
+    glUniform1f(locations->specular, args->specular_ratio);
+    glUniform1f(locations->exponent, args->exponent_ratio);
+    glUniform1f(locations->viewport_height, (GLfloat) args->viewport_height);
+    glUniform1f(locations->mask_low, options->mask_low);
+    glUniform1f(locations->mask_high, options->mask_high);
+    glUniform1f(locations->opacity, options->opacity);
 
     if (args->with_ink) {
         glUniform2f(
-                glGetUniformLocation(program, "Scale"),
+                locations->ink_scale,
                 1.0f / (float) args->viewport_width,
                 1.0f / (float) args->viewport_height);
         const float numerator = 1.5f - args->clear_ink;
         glUniform3f(
-                glGetUniformLocation(program, "ink_color"),
+                locations->ink_color,
                 numerator / args->ink_red - 1.0f,
                 numerator / args->ink_green - 1.0f,
                 numerator / args->ink_blue - 1.0f);
         glUniform1f(
-                glGetUniformLocation(program, "intensity"),
+                locations->ink_intensity,
                 args->ink_intensity_a * args->ink_intensity_b);
-        bind_sampler(program, "Density", GL_TEXTURE2, args->density->texture);
+        bind_sampler(locations->density, GL_TEXTURE2, args->density->texture);
     }
 
-    bind_sampler(program, "sBGTexture", GL_TEXTURE0, gles->background_texture);
-    bind_sampler(program, "sWaterTexture", GL_TEXTURE1, gles->water_texture);
+    bind_sampler(locations->background, GL_TEXTURE0, gles->background_texture);
+    bind_sampler(locations->water, GL_TEXTURE1, gles->water_texture);
 
     /*
      * The framebuffer stores premultiplied pixels for later SurfaceFlinger
@@ -357,7 +442,7 @@ static bool render_transparent_delta(
      * host clears it to transparent before this draw.
      */
     glDisable(GL_BLEND);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gles->index_ibo);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, index_ibo);
     glDrawElements(GL_TRIANGLES, args->index_count, GL_UNSIGNED_SHORT, (const void *) 0);
     cleanup_mesh(locations);
     return capture_gl_error("lle_ripple_overlay_render", error, error_size);

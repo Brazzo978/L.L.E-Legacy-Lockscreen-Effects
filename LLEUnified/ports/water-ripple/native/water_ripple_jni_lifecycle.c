@@ -460,14 +460,41 @@ Java_com_codex_lle_S3RippleLifecycleNative_nativeBridgeVersion(
         jclass clazz) {
     (void) env;
     (void) clazz;
-    return 3;
+    return 4;
+}
+
+static bool upload_static_mesh(JNIEnv *env, jfloatArray vertices, jshortArray indices) {
+    if (vertices == NULL || indices == NULL) {
+        set_last_error("missing fixed ripple geometry");
+        return false;
+    }
+    const jsize vertex_count = (*env)->GetArrayLength(env, vertices);
+    const jsize index_count = (*env)->GetArrayLength(env, indices);
+    jfloat *positions = (*env)->GetFloatArrayElements(env, vertices, NULL);
+    if (positions == NULL) {
+        set_last_error("fixed ripple positions unavailable");
+        return false;
+    }
+    jshort *elements = (*env)->GetShortArrayElements(env, indices, NULL);
+    bool uploaded = false;
+    if (elements != NULL) {
+        uploaded = lle_ripple_overlay_upload_static_mesh(&g_overlay,
+                positions, (GLsizei) vertex_count, (const uint16_t *) elements,
+                (GLsizei) index_count, g_last_error, sizeof(g_last_error));
+        (*env)->ReleaseShortArrayElements(env, indices, elements, JNI_ABORT);
+    } else {
+        set_last_error("fixed ripple indices unavailable");
+    }
+    (*env)->ReleaseFloatArrayElements(env, vertices, positions, JNI_ABORT);
+    return uploaded;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_codex_lle_S3RippleLifecycleNative_nativeInitGpu(
         JNIEnv *env,
-        jclass clazz) {
-    (void) env;
+        jclass clazz,
+        jfloatArray vertices_array,
+        jshortArray indices_array) {
     (void) clazz;
     clear_last_error();
     reset_workshop();
@@ -500,6 +527,12 @@ Java_com_codex_lle_S3RippleLifecycleNative_nativeInitGpu(
             __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, "%s", g_last_error);
         }
         lle_ripple_overlay_abandon(&g_overlay);
+        lle_ripple_gles_destroy(&g_gles);
+        g_initialized = false;
+        return JNI_FALSE;
+    }
+    if (!upload_static_mesh(env, vertices_array, indices_array)) {
+        lle_ripple_overlay_destroy(&g_overlay);
         lle_ripple_gles_destroy(&g_gles);
         g_initialized = false;
         return JNI_FALSE;
@@ -958,9 +991,7 @@ Java_com_codex_lle_S3RippleLifecycleNative_nativeRender(
         JNIEnv *env,
         jclass clazz,
         jboolean with_ink,
-        jfloatArray vertices_array,
         jfloatArray heights_array,
-        jshortArray indices_array,
         jfloatArray mvp_array,
         jint viewport_width,
         jint viewport_height,
@@ -979,51 +1010,37 @@ Java_com_codex_lle_S3RippleLifecycleNative_nativeRender(
     clear_last_error();
     if (!g_initialized || !g_overlay_initialized
             || (with_ink && !g_ink_initialized)
-            || vertices_array == NULL || heights_array == NULL
-            || indices_array == NULL || mvp_array == NULL
+            || heights_array == NULL || mvp_array == NULL
             || viewport_width <= 0 || viewport_height <= 0) {
         set_last_error("invalid normal render state");
         return JNI_FALSE;
     }
 
-    const jsize vertex_count = (*env)->GetArrayLength(env, vertices_array);
     const jsize height_count = (*env)->GetArrayLength(env, heights_array);
-    const jsize index_count = (*env)->GetArrayLength(env, indices_array);
     const jsize matrix_count = (*env)->GetArrayLength(env, mvp_array);
-    if (vertex_count <= 0 || height_count <= 0 || index_count <= 0 || matrix_count < 16) {
+    if (height_count != g_overlay.static_vertex_float_count || matrix_count < 16) {
         set_last_error("invalid normal render arrays");
         return JNI_FALSE;
     }
 
-    jfloat *vertices = (*env)->GetFloatArrayElements(env, vertices_array, NULL);
+    jfloat mvp[16];
+    (*env)->GetFloatArrayRegion(env, mvp_array, 0, 16, mvp);
+    if ((*env)->ExceptionCheck(env)) {
+        set_last_error("ripple transform unavailable");
+        return JNI_FALSE;
+    }
     jfloat *heights = (*env)->GetFloatArrayElements(env, heights_array, NULL);
-    jshort *indices = (*env)->GetShortArrayElements(env, indices_array, NULL);
-    jfloat *mvp = (*env)->GetFloatArrayElements(env, mvp_array, NULL);
-    if (vertices == NULL || heights == NULL || indices == NULL || mvp == NULL) {
-        if (vertices != NULL) {
-            (*env)->ReleaseFloatArrayElements(env, vertices_array, vertices, JNI_ABORT);
-        }
-        if (heights != NULL) {
-            (*env)->ReleaseFloatArrayElements(env, heights_array, heights, JNI_ABORT);
-        }
-        if (indices != NULL) {
-            (*env)->ReleaseShortArrayElements(env, indices_array, indices, JNI_ABORT);
-        }
-        if (mvp != NULL) {
-            (*env)->ReleaseFloatArrayElements(env, mvp_array, mvp, JNI_ABORT);
-        }
-        set_last_error("JNI array acquisition failed");
+    if (heights == NULL) {
+        set_last_error("ripple heights unavailable");
         return JNI_FALSE;
     }
 
     LleRippleRenderArgs args;
     memset(&args, 0, sizeof(args));
-    args.vertices = vertices;
     args.heights = heights;
-    args.indices = (const uint16_t *) indices;
-    args.vertex_float_count = (GLsizei) vertex_count;
+    args.vertex_float_count = g_overlay.static_vertex_float_count;
     args.height_float_count = (GLsizei) height_count;
-    args.index_count = (GLsizei) index_count;
+    args.index_count = g_overlay.static_index_count;
     args.mvp = mvp;
     args.viewport_width = (GLsizei) viewport_width;
     args.viewport_height = (GLsizei) viewport_height;
@@ -1059,10 +1076,7 @@ Java_com_codex_lle_S3RippleLifecycleNative_nativeRender(
             &overlay_options,
             g_last_error,
             sizeof(g_last_error));
-    (*env)->ReleaseFloatArrayElements(env, vertices_array, vertices, JNI_ABORT);
     (*env)->ReleaseFloatArrayElements(env, heights_array, heights, JNI_ABORT);
-    (*env)->ReleaseShortArrayElements(env, indices_array, indices, JNI_ABORT);
-    (*env)->ReleaseFloatArrayElements(env, mvp_array, mvp, JNI_ABORT);
 
     if (!rendered) {
         if (g_last_error[0] == '\0') {

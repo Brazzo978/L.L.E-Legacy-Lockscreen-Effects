@@ -1133,7 +1133,7 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
                 gpuReady = false;
                 backgroundTextureLoaded = false;
                 waterTextureLoaded = false;
-                if (!S3RippleLifecycleNative.nativeInitGpu()) {
+                if (!S3RippleLifecycleNative.nativeInitGpu(vertices, indices)) {
                     initializationFailed = true;
                     failReadiness("GLES initialization failed");
                     logNativeError("GLES init failed");
@@ -1209,9 +1209,7 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
 
                 boolean rendered = S3RippleLifecycleNative.nativeRender(
                         inkMode,
-                        vertices,
                         gpuHeights,
-                        indices,
                         mvpMatrix,
                         surfaceWidth,
                         surfaceHeight,
