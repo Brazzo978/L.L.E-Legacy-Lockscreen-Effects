@@ -31,6 +31,7 @@ import android.graphics.Typeface;
 import android.graphics.Shader;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.hardware.display.DisplayManager;
 import android.media.MediaPlayer;
@@ -2901,15 +2902,28 @@ public class ControlActivity extends Activity {
         row.addView(enabledSwitch, new LinearLayout.LayoutParams(dp(60), dp(52)));
         group.addView(row);
 
-        View divider = new View(this);
-        divider.setBackgroundColor(COLOR_DIVIDER);
-        if (!primary) group.addView(divider, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
-        group.addView(details);
+        LinearLayout branch = verticalGroup();
+        int guideColor = (COLOR_ACCENT_DEEP & 0x00ffffff) | 0x68000000;
+        LayerDrawable guide = new LayerDrawable(new Drawable[] {
+                solidDrawable(guideColor, dp(1), Color.TRANSPARENT, 0)
+        });
+        guide.setLayerGravity(0, Gravity.START | Gravity.FILL_VERTICAL);
+        guide.setLayerWidth(0, dp(2));
+        guide.setLayerInsetRelative(0, dp(17), 0, 0, dp(8));
+        branch.setBackground(guide);
+        branch.setPaddingRelative(dp(22), 0, 0, dp(4));
+        branch.addView(details);
+        group.addView(branch);
+        if (!primary) {
+            View divider = new View(this);
+            divider.setBackgroundColor(COLOR_DIVIDER);
+            group.addView(divider, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
+        }
 
         boolean expanded = expandedEffectSettings.contains(key);
-        updateEffectDisclosure(disclosure, chevron, label, expanded);
-        setRevealState(details, expanded, false);
+        updateEffectDisclosure(disclosure, chevron, title, label, expanded);
+        setRevealState(branch, expanded, false);
         disclosure.setFocusable(true);
         disclosure.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -2920,27 +2934,22 @@ public class ControlActivity extends Activity {
                 } else {
                     expandedEffectSettings.remove(key);
                 }
-                updateEffectDisclosure(disclosure, chevron, label, next);
-                setRevealState(details, next, true);
+                updateEffectDisclosure(disclosure, chevron, title, label, next);
+                setRevealState(branch, next, true);
             }
         });
         return group;
     }
 
     private void updateEffectDisclosure(View disclosure, TextView chevron,
-            String label, boolean expanded) {
+            TextView title, String label, boolean expanded) {
         chevron.setText(expanded ? "\u25BE" : "\u25B8");
+        title.setTextColor(expanded ? COLOR_ACCENT_DEEP : COLOR_TEXT);
         disclosure.setContentDescription((expanded ? "Collapse " : "Expand ") + label + " settings");
     }
 
-    private LinearLayout effectSettingsDetails() {
-        LinearLayout details = verticalGroup();
-        details.setPaddingRelative(dp(12), 0, 0, dp(4));
-        return details;
-    }
-
     private View unlockEffectSettings() {
-        LinearLayout effectDetails = effectSettingsDetails();
+        LinearLayout effectDetails = verticalGroup();
         effectDetails.addView(timeWindowControl("Unlock effect active hours",
                 OverlayPrefs.UNLOCK_EFFECT_TIME_ENABLED, OverlayPrefs.UNLOCK_EFFECT_TIME_START,
                 OverlayPrefs.UNLOCK_EFFECT_TIME_END, true));
@@ -2955,7 +2964,7 @@ public class ControlActivity extends Activity {
                         OverlayPrefs.LOCK_SOUND_TIME_ENABLED, OverlayPrefs.LOCK_SOUND_TIME_START,
                         OverlayPrefs.LOCK_SOUND_TIME_END, true)));
 
-        LinearLayout hintDetails = effectSettingsDetails();
+        LinearLayout hintDetails = verticalGroup();
         hintDetails.addView(timeWindowControl("Unlock hint active hours",
                 OverlayPrefs.UNLOCK_HINT_TIME_ENABLED, OverlayPrefs.UNLOCK_HINT_TIME_START,
                 OverlayPrefs.UNLOCK_HINT_TIME_END, true));
