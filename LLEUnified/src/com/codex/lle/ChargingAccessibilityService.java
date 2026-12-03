@@ -2391,7 +2391,7 @@ public class ChargingAccessibilityService extends AccessibilityService
 
     @Override
     public void onSharedPreferenceChanged(SharedPreferences sharedPreferences, String key) {
-        if (AppAppearance.PREF_MODE.equals(key)) {
+        if (AppAppearance.PREF_MODE.equals(key) || OverlayPrefs.SEASONAL_APP_THEME.equals(key)) {
             // App appearance cannot change a live lockscreen renderer or its handoff.
             return;
         }

@@ -38,6 +38,15 @@ public final class SeasonCalendarTest {
         assertWinterBackdrop(true, 2027, Calendar.JANUARY, 1);
         assertWinterBackdrop(true, 2027, Calendar.JANUARY, 8);
         assertWinterBackdrop(false, 2027, Calendar.JANUARY, 9);
+        Calendar outsideSeason = new GregorianCalendar(2027, Calendar.JANUARY, 9);
+        if (!SeasonCalendar.AppTheme.CHRISTMAS.christmasActive(true, outsideSeason)
+                || SeasonCalendar.AppTheme.CHRISTMAS.christmasActive(false, outsideSeason)
+                || SeasonCalendar.AppTheme.fromPreference("unknown").christmasActive(
+                        true, outsideSeason)
+                || !SeasonCalendar.AppTheme.AUTOMATIC.christmasActive(
+                        false, new GregorianCalendar(2027, Calendar.JANUARY, 8))) {
+            throw new AssertionError("incorrect seasonal app theme override");
+        }
     }
 
     private static void assertWinterBackdrop(boolean expected, int year, int month, int day) {

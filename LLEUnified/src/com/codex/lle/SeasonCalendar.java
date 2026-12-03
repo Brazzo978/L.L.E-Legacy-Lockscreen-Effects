@@ -15,6 +15,32 @@ final class SeasonCalendar {
     private SeasonCalendar() {
     }
 
+    enum AppTheme {
+        AUTOMATIC("automatic", "Automatic"),
+        CHRISTMAS("christmas", "Christmas");
+
+        final String value;
+        final String label;
+
+        AppTheme(String value, String label) {
+            this.value = value;
+            this.label = label;
+        }
+
+        static AppTheme fromPreference(String value) {
+            for (AppTheme theme : values()) {
+                if (theme.value.equals(value)) {
+                    return theme;
+                }
+            }
+            return AUTOMATIC;
+        }
+
+        boolean christmasActive(boolean easterEggUnlocked, Calendar today) {
+            return (easterEggUnlocked && this == CHRISTMAS) || winterBackdropActive(today);
+        }
+    }
+
     static int normalize(int profile) {
         return profile == CHINA_TRADITIONAL_APPROXIMATE
                 ? profile : EUROPE_AMERICA;

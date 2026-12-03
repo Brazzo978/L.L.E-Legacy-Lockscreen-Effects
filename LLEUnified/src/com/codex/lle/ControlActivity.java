@@ -202,7 +202,9 @@ public class ControlActivity extends Activity {
     private boolean winterDecorationActive;
     private final BroadcastReceiver winterDateReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            updateWinterBackdrop();
+            if (updateWinterBackdrop()) {
+                showTab(selectedTab, false, 0);
+            }
         }
     };
     private ScrollView mainScrollView;
@@ -449,17 +451,16 @@ public class ControlActivity extends Activity {
         }
     }
 
-    private void updateWinterBackdrop() {
-        boolean winter = SeasonCalendar.winterBackdropActive(Calendar.getInstance());
+    private boolean updateWinterBackdrop() {
+        boolean winter = seasonalAppTheme().christmasActive(easterEggUnlocked,
+                Calendar.getInstance());
         boolean changed = winter != winterDecorationActive;
         winterDecorationActive = winter;
         winterBackdrop.update(winter, uiAnimationsEnabled());
         appBackdrop.setVisibility(winter && winterBackdrop.getVisibility() == View.VISIBLE
                 ? View.GONE : View.VISIBLE);
         serviceSwitch.setWinter(winter);
-        if (changed && tabContent != null) {
-            showTab(selectedTab, false, 0);
-        }
+        return changed;
     }
 
     @Override
@@ -1069,6 +1070,7 @@ public class ControlActivity extends Activity {
         section.addView(infoText("You found the hidden customization menu."));
         section.addView(infoText("This section is currently under development and is not "
                 + "finished yet. Its features and layout may change in future updates."));
+        section.addView(seasonalAppThemeControls());
         section.addView(emojiTrailControls());
         section.addView(outlineButton("REMOVE EASTER EGG", new View.OnClickListener() {
             @Override
@@ -1077,6 +1079,45 @@ public class ControlActivity extends Activity {
             }
         }));
         return section;
+    }
+
+    private SeasonCalendar.AppTheme seasonalAppTheme() {
+        return SeasonCalendar.AppTheme.fromPreference(
+                prefs.getString(OverlayPrefs.SEASONAL_APP_THEME, null));
+    }
+
+    private View seasonalAppThemeControls() {
+        LinearLayout panel = verticalGroup();
+        styleInsetPanel(panel);
+        panel.addView(subsectionTitle("Seasonal app theme"));
+        final SeasonCalendar.AppTheme current = seasonalAppTheme();
+        TextView selector = outlineButton(current.label, new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                final SeasonCalendar.AppTheme[] themes = SeasonCalendar.AppTheme.values();
+                String[] labels = new String[themes.length];
+                for (int i = 0; i < themes.length; i++) {
+                    labels[i] = themes[i].label;
+                }
+                new AlertDialog.Builder(ControlActivity.this)
+                        .setTitle("Seasonal app theme")
+                        .setSingleChoiceItems(labels, current.ordinal(),
+                                new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                prefs.edit().putString(OverlayPrefs.SEASONAL_APP_THEME,
+                                        themes[which].value).apply();
+                                dialog.dismiss();
+                                updateWinterBackdrop();
+                                showTab(TAB_EASTER_EGG, false, 0);
+                            }
+                        })
+                        .show();
+            }
+        });
+        selector.setContentDescription("Seasonal app theme, " + current.label);
+        panel.addView(selector);
+        return panel;
     }
 
     private View emojiTrailControls() {
@@ -1470,7 +1511,9 @@ public class ControlActivity extends Activity {
         resetKonamiCode();
         OverlayPrefs.setEmojiTrailEnabled(this, false);
         easterEggUnlocked = false;
-        prefs.edit().putBoolean(OverlayPrefs.EASTER_EGG_UNLOCKED, false).apply();
+        prefs.edit().putBoolean(OverlayPrefs.EASTER_EGG_UNLOCKED, false)
+                .remove(OverlayPrefs.SEASONAL_APP_THEME).apply();
+        updateWinterBackdrop();
         if (easterEggTabButton != null) {
             easterEggTabButton.setVisibility(View.GONE);
         }

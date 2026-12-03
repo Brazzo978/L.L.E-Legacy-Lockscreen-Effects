@@ -21,6 +21,7 @@ final class OverlayPrefs {
     static final String PREFS = "overlay_prefs";
     static final String MASTER_ENABLED = "master_enabled";
     static final String EASTER_EGG_UNLOCKED = "easter_egg_unlocked";
+    static final String SEASONAL_APP_THEME = "seasonal_app_theme";
     static final String EMOJI_TRAIL_ENABLED = "emoji_trail_enabled";
     static final String EMOJI_TRAIL_EMOJIS = "emoji_trail_emojis";
     static final int EMOJI_TRAIL_MAX_EMOJIS = 6;
