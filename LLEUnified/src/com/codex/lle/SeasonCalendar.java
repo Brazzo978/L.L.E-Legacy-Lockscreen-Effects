@@ -20,6 +20,12 @@ final class SeasonCalendar {
                 ? profile : EUROPE_AMERICA;
     }
 
+    static boolean winterBackdropActive(Calendar today) {
+        int month = today.get(Calendar.MONTH);
+        return month == Calendar.DECEMBER
+                || (month == Calendar.JANUARY && today.get(Calendar.DAY_OF_MONTH) <= 8);
+    }
+
     static int resolve(int selectedSeason, int profile, Calendar today) {
         if (selectedSeason >= SPRING && selectedSeason <= WINTER) {
             return selectedSeason;

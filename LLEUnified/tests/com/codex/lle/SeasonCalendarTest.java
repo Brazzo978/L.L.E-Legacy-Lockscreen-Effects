@@ -32,6 +32,19 @@ public final class SeasonCalendarTest {
         if (SeasonCalendar.normalize(99) != SeasonCalendar.EUROPE_AMERICA) {
             throw new AssertionError("unknown calendar must fall back to Europe/America");
         }
+        assertWinterBackdrop(false, 2026, Calendar.NOVEMBER, 30);
+        assertWinterBackdrop(true, 2026, Calendar.DECEMBER, 1);
+        assertWinterBackdrop(true, 2026, Calendar.DECEMBER, 31);
+        assertWinterBackdrop(true, 2027, Calendar.JANUARY, 1);
+        assertWinterBackdrop(true, 2027, Calendar.JANUARY, 8);
+        assertWinterBackdrop(false, 2027, Calendar.JANUARY, 9);
+    }
+
+    private static void assertWinterBackdrop(boolean expected, int year, int month, int day) {
+        Calendar calendar = new GregorianCalendar(year, month, day);
+        if (SeasonCalendar.winterBackdropActive(calendar) != expected) {
+            throw new AssertionError("unexpected winter backdrop state on " + calendar.getTime());
+        }
     }
 
     private static void assertSeason(String label, int expected, int profile,

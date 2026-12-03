@@ -9,10 +9,13 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.app.TimePickerDialog;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.AssetFileDescriptor;
@@ -194,6 +197,13 @@ public class ControlActivity extends Activity {
     private int selectedTab = TAB_LOCKSCREEN_EFFECT;
     private final KonamiCode konamiCode = new KonamiCode();
     private FrameLayout appScene;
+    private GraceBackdropView appBackdrop;
+    private WinterBackdropView winterBackdrop;
+    private final BroadcastReceiver winterDateReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            updateWinterBackdrop();
+        }
+    };
     private ScrollView mainScrollView;
     private AppearanceTransition.Snapshot pendingAppearanceTransition;
     private AppearanceTransition.Reveal appearanceReveal;
@@ -299,7 +309,8 @@ public class ControlActivity extends Activity {
 
         FrameLayout scene = new FrameLayout(this);
         appScene = scene;
-        scene.addView(new GraceBackdropView(), new FrameLayout.LayoutParams(
+        appBackdrop = new GraceBackdropView();
+        scene.addView(appBackdrop, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -319,6 +330,13 @@ public class ControlActivity extends Activity {
         root.setPadding(0, dp(8), 0, dp(24));
         root.setBackgroundColor(Color.TRANSPARENT);
 
+        winterBackdrop = new WinterBackdropView(this);
+        LinearLayout.LayoutParams winterParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(164));
+        winterParams.setMargins(dp(12), dp(4), dp(12), dp(8));
+        root.addView(winterBackdrop, winterParams);
+        updateWinterBackdrop();
+
         final View tabsView = tabSelector();
         root.addView(tabsView);
 
@@ -336,6 +354,15 @@ public class ControlActivity extends Activity {
         mainScrollView = scrollView;
         scrollView.setFillViewport(true);
         scrollView.setBackgroundColor(Color.TRANSPARENT);
+        scrollView.setOnScrollChangeListener(new View.OnScrollChangeListener() {
+            @Override
+            public void onScrollChange(View view, int x, int y, int oldX, int oldY) {
+                if (winterBackdrop.isShown()
+                        && oldY >= winterBackdrop.getBottom() && y < winterBackdrop.getBottom()) {
+                    winterBackdrop.invalidate();
+                }
+            }
+        });
         scrollView.addView(root, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT,
                 ScrollView.LayoutParams.WRAP_CONTENT));
@@ -420,12 +447,32 @@ public class ControlActivity extends Activity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        IntentFilter dates = new IntentFilter(Intent.ACTION_DATE_CHANGED);
+        dates.addAction(Intent.ACTION_TIME_CHANGED);
+        dates.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(winterDateReceiver, dates, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(winterDateReceiver, dates);
+        }
+    }
+
+    private void updateWinterBackdrop() {
+        boolean winter = SeasonCalendar.winterBackdropActive(Calendar.getInstance());
+        winterBackdrop.update(winter, uiAnimationsEnabled());
+        appBackdrop.setWinter(winter);
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         if (AppAppearance.isDark(this) != darkMode) {
             recreate();
             return;
         }
+        updateWinterBackdrop();
         updateAccessibilityStatus();
         updateTouchBoxSummary();
         updateEffectProfilerSummary();
@@ -575,6 +622,7 @@ public class ControlActivity extends Activity {
 
     @Override
     protected void onStop() {
+        unregisterReceiver(winterDateReceiver);
         if (appearanceReveal != null) {
             appearanceReveal.finish();
             appearanceReveal = null;
@@ -8391,15 +8439,27 @@ public class ControlActivity extends Activity {
     private final class GraceBackdropView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path shape = new Path();
+        private boolean winter;
 
         GraceBackdropView() {
             super(ControlActivity.this);
             setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
 
+        void setWinter(boolean winter) {
+            if (this.winter != winter) {
+                this.winter = winter;
+                invalidate();
+            }
+        }
+
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
+            if (winter) {
+                canvas.drawColor(uiColor(Color.rgb(226, 237, 248), Color.rgb(13, 25, 40)));
+                return;
+            }
             int width = getWidth();
             int height = getHeight();
             paint.setShader(new LinearGradient(0f, 0f, 0f, height,
