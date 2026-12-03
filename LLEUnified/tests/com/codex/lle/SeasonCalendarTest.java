@@ -38,14 +38,20 @@ public final class SeasonCalendarTest {
         assertWinterBackdrop(true, 2027, Calendar.JANUARY, 1);
         assertWinterBackdrop(true, 2027, Calendar.JANUARY, 8);
         assertWinterBackdrop(false, 2027, Calendar.JANUARY, 9);
+        Calendar duringSeason = new GregorianCalendar(2027, Calendar.JANUARY, 8);
         Calendar outsideSeason = new GregorianCalendar(2027, Calendar.JANUARY, 9);
         if (!SeasonCalendar.AppTheme.CHRISTMAS.christmasActive(true, outsideSeason)
                 || SeasonCalendar.AppTheme.CHRISTMAS.christmasActive(false, outsideSeason)
                 || SeasonCalendar.AppTheme.fromPreference("unknown").christmasActive(
                         true, outsideSeason)
-                || !SeasonCalendar.AppTheme.AUTOMATIC.christmasActive(
-                        false, new GregorianCalendar(2027, Calendar.JANUARY, 8))) {
+                || !SeasonCalendar.AppTheme.AUTOMATIC.christmasActive(false, duringSeason)) {
             throw new AssertionError("incorrect seasonal app theme override");
+        }
+        SeasonCalendar.AppTheme off = SeasonCalendar.AppTheme.fromPreference("off");
+        if (off != SeasonCalendar.AppTheme.OFF || off.christmasActive(true, duringSeason)
+                || off.christmasActive(true, outsideSeason)
+                || !off.christmasActive(false, duringSeason)) {
+            throw new AssertionError("Off must suppress Christmas only while the override is available");
         }
     }
 

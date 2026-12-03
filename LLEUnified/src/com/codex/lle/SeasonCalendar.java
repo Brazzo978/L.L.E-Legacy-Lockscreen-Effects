@@ -17,7 +17,8 @@ final class SeasonCalendar {
 
     enum AppTheme {
         AUTOMATIC("automatic", "Automatic"),
-        CHRISTMAS("christmas", "Christmas");
+        CHRISTMAS("christmas", "Christmas"),
+        OFF("off", "Off");
 
         final String value;
         final String label;
@@ -37,7 +38,10 @@ final class SeasonCalendar {
         }
 
         boolean christmasActive(boolean easterEggUnlocked, Calendar today) {
-            return (easterEggUnlocked && this == CHRISTMAS) || winterBackdropActive(today);
+            if (easterEggUnlocked && this != AUTOMATIC) {
+                return this == CHRISTMAS;
+            }
+            return winterBackdropActive(today);
         }
     }
 
