@@ -44,6 +44,7 @@ Questa integrazione è collegata al picker LLE64 come `S3 Water Ripple (Early Al
 - Intensità portrait/landscape `0.5/0.35`.
 - Ottica normale: refractive `0.93`, reflection `0.13`, alpha `1/1`, fresnel/specular/exponent `0.1/0.5/20`.
 - Primo frame senza `move()`, poi draw→move come nello smali originale; la fisica resta a 60 Hz anche su pannelli 120/144 Hz.
+- N2 Indigo usa il preset di pigmento preparato nel tick precedente, con le coordinate del tocco aggiornate. Il solver di velocità usa il segmento salvato con quel preset. Questo riproduce la sequenza osservata sul Note 4 BOB4 durante tap e trascinamento.
 - Bounds letterali S3: portrait `3,21,101,83`, landscape `21,3,83,101`.
 - Packing `gpuHeights` trasposto e triplette dei tre vicini copiati nell'ordine Samsung.
 - Passaggio a `RENDERMODE_WHEN_DIRTY` solo quando `move()` segnala vuoto e non c'è touch; un nuovo input riattiva il render continuo.

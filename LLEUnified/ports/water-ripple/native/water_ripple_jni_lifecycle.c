@@ -83,8 +83,14 @@ typedef struct InkStockPreset {
     float backward_step;
     bool add_ink;
     bool add_velocity_segment;
+    float segment_start_x;
+    float segment_start_y;
+    float segment_end_x;
+    float segment_end_y;
 } InkStockPreset;
 
+static InkStockPreset g_ink_next_preset;
+static InkStockPreset current_ink_preset(void);
 static void set_last_error(const char *message);
 static bool upload_ink_velocity(void);
 
@@ -125,6 +131,7 @@ static void reset_ink_touch_state(void) {
     g_ink_anchor_x = 0.0f;
     g_ink_anchor_y = 0.0f;
     g_ink_random_state = 0x4e34494eU;
+    g_ink_next_preset = current_ink_preset();
 }
 
 static void abandon_ink_surfaces(void) {
@@ -206,6 +213,10 @@ static InkStockPreset current_ink_preset(void) {
         preset.velocity_dissipation = 0.96f;
         preset.density_dissipation = 0.99f;
         preset.add_velocity_segment = true;
+        preset.segment_start_x = g_ink_previous_x;
+        preset.segment_start_y = g_ink_previous_y;
+        preset.segment_end_x = g_ink_current_x;
+        preset.segment_end_y = g_ink_current_y;
     } else if (g_ink_touch_mode == 1) {
         preset.add_radius = 25.0f;
         preset.add_impulse = 150.0f;
@@ -246,8 +257,8 @@ static void add_fast_ink_segment_velocity(const InkStockPreset *preset) {
     if (preset == NULL || !preset->add_velocity_segment) return;
     const int width = g_ink_fluid_width;
     const int height = g_ink_fluid_height;
-    const float segment_x = g_ink_current_x - g_ink_previous_x;
-    const float segment_y = g_ink_current_y - g_ink_previous_y;
+    const float segment_x = preset->segment_end_x - preset->segment_start_x;
+    const float segment_y = preset->segment_end_y - preset->segment_start_y;
     const float segment_length = sqrtf(segment_x * segment_x + segment_y * segment_y);
     if (segment_length <= 0.001f) return;
     const float direction_x = segment_x / segment_length;
@@ -258,12 +269,12 @@ static void add_fast_ink_segment_velocity(const InkStockPreset *preset) {
         for (int x = 1; x < width - 1; ++x) {
             const float screen_x = ((float) x + 0.5f)
                     * (float) g_ink_viewport_width / (float) width;
-            const float relative_x = screen_x - g_ink_previous_x;
-            const float relative_y = screen_y - g_ink_previous_y;
+            const float relative_x = screen_x - preset->segment_start_x;
+            const float relative_y = screen_y - preset->segment_start_y;
             const float along = direction_x * relative_x + direction_y * relative_y;
             if (along <= 0.0f || along >= segment_length) continue;
-            const float projected_x = g_ink_previous_x + along * direction_x;
-            const float projected_y = g_ink_previous_y + along * direction_y;
+            const float projected_x = preset->segment_start_x + along * direction_x;
+            const float projected_y = preset->segment_start_y + along * direction_y;
             const float from_projection_x = screen_x - projected_x;
             const float from_projection_y = screen_y - projected_y;
             const float distance = sqrtf(from_projection_x * from_projection_x
@@ -271,9 +282,9 @@ static void add_fast_ink_segment_velocity(const InkStockPreset *preset) {
             if (distance >= preset->add_radius) continue;
             const int index = y * width + x;
             g_ink_flow_x[index] += distance * 0.1f * (
-                    from_projection_x + g_ink_current_x - projected_x);
+                    from_projection_x + preset->segment_end_x - projected_x);
             g_ink_flow_y[index] += distance * 0.1f * (
-                    from_projection_y + g_ink_current_y - projected_y);
+                    from_projection_y + preset->segment_end_y - projected_y);
         }
     }
 }
@@ -697,7 +708,9 @@ Java_com_codex_lle_S3RippleLifecycleNative_nativeAdvanceInk(
         return JNI_FALSE;
     }
 
-    InkStockPreset preset = current_ink_preset();
+    /* Indigo draws with the previous tick's preset and the latest pointer.
+     * The CPU uses the segment saved when that preset was prepared. */
+    InkStockPreset preset = g_ink_next_preset;
     preset.add_radius *= g_workshop_radius;
     preset.add_impulse *= g_workshop_impulse;
     preset.velocity_impulse *= g_workshop_velocity;
@@ -768,6 +781,7 @@ Java_com_codex_lle_S3RippleLifecycleNative_nativeAdvanceInk(
 
     /* Prepare the stock CPU velocity map for the next rendered frame. */
     advance_ink_velocity(&preset);
+    g_ink_next_preset = current_ink_preset();
     if (g_ink_touch_state == 1) {
         ++g_ink_press_step;
         if (g_ink_press_step > 12 && g_ink_last_action != 2) {
@@ -823,7 +837,7 @@ Java_com_codex_lle_S3RippleLifecycleNative_nativeInjectInk(
         g_ink_finger_down = true;
         g_ink_touch_state = 1;
         g_ink_touch_mode = -1;
-        g_ink_press_step = 1;
+        g_ink_press_step = 0;
         g_ink_motion_count = 0;
         g_ink_current_x = current_x;
         g_ink_current_y = flipped_current_y;
