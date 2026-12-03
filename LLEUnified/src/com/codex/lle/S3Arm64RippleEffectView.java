@@ -13,7 +13,6 @@ import android.media.SoundPool;
 import android.opengl.GLES20;
 import android.opengl.GLSurfaceView;
 import android.opengl.Matrix;
-import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
@@ -257,14 +256,13 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
         if (!canAcceptCommands()) {
             return;
         }
-        activateContinuousRendering();
         queueEvent(new Runnable() {
             @Override
             public void run() {
                 rippleRenderer.resetSimulation();
+                requestRender();
             }
         });
-        requestRender();
     }
 
     @Override
@@ -290,13 +288,13 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
             @Override
             public void run() {
                 affordanceRunnable = null;
-                if (!canAcceptCommands() || generation != affordanceGeneration) {
+                if (!canAcceptCommands() || generation != affordanceGeneration
+                        || !OverlayPrefs.unlockHintAllowedNow(getContext())) {
                     return;
                 }
                 final long eventTime = SystemClock.uptimeMillis();
                 final float[] local = toLocalCoordinates(
                         target.exactCenterX(), target.exactCenterY());
-                activateContinuousRendering();
                 queueEvent(new Runnable() {
                     @Override
                     public void run() {
@@ -531,7 +529,6 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
             final long downTimeMs,
             final long eventTimeMs) {
         final float[] local = toLocalCoordinates(screenX, screenY);
-        activateContinuousRendering();
         queueEvent(new Runnable() {
             @Override
             public void run() {
@@ -763,34 +760,6 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
             return 1.0f;
         }
         return (float) Math.min((double) MAX_SIMULATION_STEPS_PER_FRAME, stockTicks);
-    }
-
-    private void activateContinuousRendering() {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            if (canAcceptCommands()) {
-                setRenderMode(RENDERMODE_CONTINUOUSLY);
-            }
-            return;
-        }
-        post(new Runnable() {
-            @Override
-            public void run() {
-                if (canAcceptCommands()) {
-                    setRenderMode(RENDERMODE_CONTINUOUSLY);
-                }
-            }
-        });
-    }
-
-    private void requestIdleRenderMode(final int generation) {
-        post(new Runnable() {
-            @Override
-            public void run() {
-                if (canAcceptCommands() && rippleRenderer.isIdle(generation)) {
-                    setRenderMode(RENDERMODE_WHEN_DIRTY);
-                }
-            }
-        });
     }
 
     private void pauseRendererBounded(final boolean finalDestroy) {
@@ -1237,6 +1206,7 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
                 advanceReadiness(UnlockEffectReadiness.STATE_FIRST_FRAME_READY,
                         "first transparent frame");
 
+                final boolean wasSimulating = !simulationIdle;
                 if (usesAdaptivePhysics()) {
                     long elapsedNs = adaptiveFrameClock.advance(System.nanoTime());
                     if (drawCount > 0 && !simulationIdle && elapsedNs > 0L) {
@@ -1260,6 +1230,11 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
                 }
                 if (drawCount < 2) {
                     ++drawCount;
+                }
+                // Drawing precedes the solver step. Request a final frame even when
+                // the step just settled, so the surface presents the settled result.
+                if (wasSimulating) {
+                    requestRender();
                 }
             } catch (Throwable throwable) {
                 gpuReady = false;
@@ -1487,7 +1462,7 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
             drawCount = 0;
             simulationIdle = true;
             simulationClock.reset();
-            requestIdleRenderMode(contextGeneration);
+            adaptiveFrameClock.reset();
         }
 
         boolean isGlThread() {
@@ -1496,10 +1471,6 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
 
         boolean hasInitializationFailed() {
             return initializationFailed;
-        }
-
-        boolean isIdle(int generation) {
-            return generation == contextGeneration && simulationIdle && !glTouched;
         }
 
         void releaseCurrentContext(boolean finalDestroy) {
@@ -1576,9 +1547,6 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
             }
             simulationIdle = empty != 0 && !glTouched
                     && (!inkMode || inkFramesRemaining <= 0);
-            if (simulationIdle && drawCount >= 2) {
-                requestIdleRenderMode(contextGeneration);
-            }
         }
 
         /** Advances the Water Ripple opt-in path once per presented display frame. */
@@ -1607,9 +1575,6 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
                     stockTicks);
             fillGpuHeights();
             simulationIdle = empty != 0 && !glTouched;
-            if (simulationIdle && drawCount >= 2) {
-                requestIdleRenderMode(contextGeneration);
-            }
         }
 
         private void fillGpuHeights() {
