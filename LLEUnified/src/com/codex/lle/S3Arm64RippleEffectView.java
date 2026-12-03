@@ -13,6 +13,8 @@ import android.media.SoundPool;
 import android.opengl.GLES20;
 import android.opengl.GLSurfaceView;
 import android.opengl.Matrix;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
@@ -45,10 +47,11 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
     private static final String TAG = "LLE64S3Ripple";
     private static final long GL_CLEANUP_TIMEOUT_MS = 350L;
     private static final long LONG_PRESS_RIPPLE_MS = 600L;
-    // Stock used 150 px on a 720 px short side. Modern high-density panels make
-    // that cadence look and sound too busy, so L.L.E deliberately uses 180/720.
-    private static final int MODERN_DRAG_RIPPLE_THRESHOLD_PX = 180;
+    private static final int STOCK_DRAG_RIPPLE_THRESHOLD_PX = 150;
+    private static final int INK_DRAG_RIPPLE_THRESHOLD_PX = 180;
     private static final int STOCK_REFERENCE_SHORT_SIDE_PX = 720;
+    private static final int DRAG_SOUND_FADE_STEPS = 5;
+    private static final long DRAG_SOUND_FADE_STEP_MS = 10L;
     /* The original renderer advances the solver once per frame and targets a 60 Hz display.
      * Keep that intended cadence on a monotonic clock so faster panels change presentation
      * smoothness only, never propagation speed. */
@@ -70,6 +73,7 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
     private final Set<Bitmap> ownedBitmaps = Collections.newSetFromMap(
             new IdentityHashMap<Bitmap, Boolean>());
     private final Object touchSoundLock = new Object();
+    private final Handler touchSoundHandler = new Handler(Looper.getMainLooper());
     private final Object readinessLock = new Object();
 
     private volatile boolean destroyed;
@@ -97,6 +101,7 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
     private SoundPool touchSoundPool;
     private int touchDownSoundId;
     private int touchUpSoundId;
+    private int lastTouchStreamId;
     private final Set<Integer> loadedTouchSoundIds = new HashSet<Integer>();
     private final Set<Integer> pendingTouchSoundIds = new HashSet<Integer>();
     private int readinessState = UnlockEffectReadiness.STATE_CONSTRUCTED;
@@ -640,13 +645,47 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
 
     private void playLoadedTouchSoundLocked(
             SoundPool pool, int soundId, String source) {
+        if (destroyed) {
+            return;
+        }
         int streamId = pool.play(soundId, 1.0f, 1.0f, 0, 0, 1.0f);
         if (streamId == 0) {
             Log.w(TAG, "Ripple touch sound play rejected source=" + source);
-        } else {
-            Log.d(TAG, "Ripple touch sound played source=" + source
-                    + " stream=" + streamId);
+            return;
         }
+        Log.d(TAG, "Ripple touch sound played source=" + source + " stream=" + streamId);
+        if (!inkMode && soundId == touchUpSoundId && lastTouchStreamId != 0) {
+            // Samsung fades the previous sound on a drag. Retain the actual ID because a
+            // SoundPool stream ID is an opaque handle in the Android API.
+            fadeTouchStream(pool, lastTouchStreamId);
+        }
+        lastTouchStreamId = streamId;
+    }
+
+    private void fadeTouchStream(final SoundPool pool, final int streamId) {
+        final long startedAt = SystemClock.uptimeMillis();
+        touchSoundHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                synchronized (touchSoundLock) {
+                    if (pool != touchSoundPool || destroyed) {
+                        return;
+                    }
+                    long elapsedMs = SystemClock.uptimeMillis() - startedAt;
+                    int step = (int) Math.min(DRAG_SOUND_FADE_STEPS,
+                            1 + elapsedMs / DRAG_SOUND_FADE_STEP_MS);
+                    float volume = 1.0f - step / (float) DRAG_SOUND_FADE_STEPS;
+                    pool.setVolume(streamId, volume, volume);
+                    if (step < DRAG_SOUND_FADE_STEPS) {
+                        touchSoundHandler.postAtTime(this,
+                                startedAt + step * DRAG_SOUND_FADE_STEP_MS);
+                    } else {
+                        Log.d(TAG, "Ripple touch sound fade complete stream=" + streamId
+                                + " afterMs=" + elapsedMs);
+                    }
+                }
+            }
+        });
     }
 
     private boolean systemLockSoundsEnabled() {
@@ -659,6 +698,7 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
 
     private void releaseTouchSounds() {
         synchronized (touchSoundLock) {
+            touchSoundHandler.removeCallbacksAndMessages(null);
             if (touchSoundPool != null) {
                 touchSoundPool.setOnLoadCompleteListener(null);
                 touchSoundPool.release();
@@ -666,6 +706,7 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
             }
             touchDownSoundId = 0;
             touchUpSoundId = 0;
+            lastTouchStreamId = 0;
             loadedTouchSoundIds.clear();
             pendingTouchSoundIds.clear();
         }
@@ -677,6 +718,12 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
             return 0.0f;
         }
         return (localY - surfaceHeight * 0.5f) * yRatio / surfaceHeight;
+    }
+
+    static int dragRippleThresholdPx(int shortSide, boolean inkMode) {
+        int reference = inkMode ? INK_DRAG_RIPPLE_THRESHOLD_PX : STOCK_DRAG_RIPPLE_THRESHOLD_PX;
+        int scaled = Math.round(reference * (shortSide / (float) STOCK_REFERENCE_SHORT_SIDE_PX));
+        return Math.max(reference, scaled);
     }
 
     /** Fixed legacy solver clock; rendering may still follow the display refresh rate. */
@@ -1635,15 +1682,8 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
         }
 
         private int dragRippleThresholdPx() {
-            int shortSide = Math.min(surfaceWidth, surfaceHeight);
-            if (shortSide <= 0) {
-                return MODERN_DRAG_RIPPLE_THRESHOLD_PX;
-            }
-            int scaled = Math.round(
-                    MODERN_DRAG_RIPPLE_THRESHOLD_PX
-                            * (shortSide / (float) STOCK_REFERENCE_SHORT_SIDE_PX));
-            // Keep the same relative cadence across current phones, tablets and Fold panels.
-            return Math.max(MODERN_DRAG_RIPPLE_THRESHOLD_PX, scaled);
+            return S3Arm64RippleEffectView.dragRippleThresholdPx(
+                    Math.min(surfaceWidth, surfaceHeight), inkMode);
         }
 
         private boolean uploadActiveBackground() {
