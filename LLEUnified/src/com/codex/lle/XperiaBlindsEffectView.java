@@ -71,8 +71,9 @@ public final class XperiaBlindsEffectView extends View implements UnlockEffectRe
     private final Runnable affordanceBegin = new Runnable() {
         @Override
         public void run() {
-            if (!destroyed) {
-                beginGesture(affordanceX, affordanceY);
+            if (!destroyed && !gestureActive
+                    && OverlayPrefs.unlockHintAllowedNow(getContext())) {
+                beginGestureInternal(affordanceX, affordanceY, true);
                 postDelayed(affordanceRelease, workshop.intValue("hint_hold_ms"));
             }
         }
@@ -106,6 +107,7 @@ public final class XperiaBlindsEffectView extends View implements UnlockEffectRe
     private float affordanceX;
     private float affordanceY;
     private int lastSoundStrip = -1;
+    private boolean hintGestureActive;
     private UnlockEffectReadiness.ReadinessListener readinessListener;
 
     public XperiaBlindsEffectView(Context context) {
@@ -144,7 +146,12 @@ public final class XperiaBlindsEffectView extends View implements UnlockEffectRe
 
     @Override
     public void beginGesture(float x, float y) {
+        beginGestureInternal(x, y, false);
+    }
+
+    private void beginGestureInternal(float x, float y, boolean hint) {
         if (destroyed) return;
+        hintGestureActive = hint;
         removeCallbacks(affordanceBegin);
         removeCallbacks(affordanceRelease);
         if (exitRequested) {
@@ -190,6 +197,7 @@ public final class XperiaBlindsEffectView extends View implements UnlockEffectRe
         } else {
             postInvalidateOnAnimation();
         }
+        hintGestureActive = false;
     }
 
     @Override
@@ -485,6 +493,7 @@ public final class XperiaBlindsEffectView extends View implements UnlockEffectRe
 
     private void clearMotion() {
         gestureActive = false;
+        hintGestureActive = false;
         exitRequested = false;
         exitStartedAtNs = 0L;
         lastExitFrameAtNs = 0L;
@@ -548,7 +557,9 @@ public final class XperiaBlindsEffectView extends View implements UnlockEffectRe
 
     private void play(int soundId) {
         if (soundId != 0
-                && OverlayPrefs.unlockEffectSoundAllowedNow(getContext())) {
+                && OverlayPrefs.unlockEffectSoundAllowedNow(getContext())
+                && (!hintGestureActive
+                || OverlayPrefs.unlockHintSoundAllowedNow(getContext()))) {
             soundPool.play(soundId, workshop.get("sound_gain"), workshop.get("sound_gain"), 0, 0, 1f);
         }
     }

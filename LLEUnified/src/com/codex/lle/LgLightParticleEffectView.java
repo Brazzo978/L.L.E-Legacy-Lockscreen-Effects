@@ -86,6 +86,7 @@ public final class LgLightParticleEffectView extends View
     private RuntimeShader revealShader;
     private boolean destroyed;
     private boolean gestureActive;
+    private boolean hintGestureActive;
     private boolean firstFrameDrawn;
     private ReadinessListener readinessListener;
     private float pendingAffordanceX;
@@ -93,8 +94,9 @@ public final class LgLightParticleEffectView extends View
 
     private final Runnable affordanceStart = new Runnable() {
         @Override public void run() {
-            if (destroyed || !hasBackgroundSourceBitmap()) return;
-            beginGesture(pendingAffordanceX, pendingAffordanceY);
+            if (destroyed || !hasBackgroundSourceBitmap() || gestureActive
+                    || !OverlayPrefs.unlockHintAllowedNow(getContext())) return;
+            beginGestureInternal(pendingAffordanceX, pendingAffordanceY, true);
             postDelayed(affordanceRelease, AFFORDANCE_HOLD_MS);
         }
     };
@@ -164,7 +166,12 @@ public final class LgLightParticleEffectView extends View
     }
 
     @Override public void beginGesture(float screenX, float screenY) {
+        beginGestureInternal(screenX, screenY, false);
+    }
+
+    private void beginGestureInternal(float screenX, float screenY, boolean hint) {
         if (destroyed || !hasBackgroundSourceBitmap()) return;
+        hintGestureActive = hint;
         removeCallbacks(affordanceStart);
         removeCallbacks(affordanceRelease);
         gestureActive = true;
@@ -188,6 +195,7 @@ public final class LgLightParticleEffectView extends View
         gestureActive = false;
         scene.finish(completed, SystemClock.uptimeMillis());
         if (completed) playSound(unlockSound);
+        hintGestureActive = false;
         postInvalidateOnAnimation();
     }
 
@@ -199,6 +207,7 @@ public final class LgLightParticleEffectView extends View
         removeCallbacks(affordanceStart);
         removeCallbacks(affordanceRelease);
         gestureActive = false;
+        hintGestureActive = false;
         scene.reset();
         invalidate();
     }
@@ -531,12 +540,16 @@ public final class LgLightParticleEffectView extends View
     }
 
     private void playSound(int soundId) {
-        if (soundId == 0 || destroyed
-                || !OverlayPrefs.unlockEffectSoundAllowedNow(getContext())) return;
+        if (soundId == 0 || destroyed) return;
+        boolean hint = hintGestureActive;
+        if (hint ? !OverlayPrefs.unlockHintSoundAllowedNow(getContext())
+                : !OverlayPrefs.unlockEffectSoundAllowedNow(getContext())) return;
         synchronized (soundLock) {
             if (destroyed) return;
             if (!loadedSoundIds.contains(soundId)) {
-                pendingSoundIds.add(soundId);
+                // An automatic cue is tied to the animation and can outlive its timer
+                // or lockscreen session if replayed after the sample loads.
+                if (!hint) pendingSoundIds.add(soundId);
                 return;
             }
             soundPool.play(soundId, 1f, 1f, 1, 0, 1f);

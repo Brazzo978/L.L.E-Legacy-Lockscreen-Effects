@@ -9,10 +9,13 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.app.TimePickerDialog;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.AssetFileDescriptor;
@@ -31,6 +34,7 @@ import android.graphics.Typeface;
 import android.graphics.Shader;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.hardware.display.DisplayManager;
 import android.media.MediaPlayer;
@@ -44,6 +48,7 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.util.Log;
+import android.util.TypedValue;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.Display;
@@ -104,6 +109,7 @@ public class ControlActivity extends Activity {
     private static final String STATE_ADVANCED_PAGE = "advanced_page";
     private static final String STATE_WORKSHOP_DRAFT = "workshop_draft";
     private static final String STATE_SCROLL_Y = "main_scroll_y";
+    private static final String STATE_EXPANDED_EFFECT_SETTINGS = "expanded_effect_settings";
     private static final int REQUEST_IMPORTED_EFFECT_BACKGROUND = 4917;
     private static final int REQUEST_SETUP_WIZARD = 4918;
     private static final int REQUEST_IMPORTED_EFFECT_BACKGROUND_CROP = 4919;
@@ -178,7 +184,7 @@ public class ControlActivity extends Activity {
     };
     private SharedPreferences prefs;
     private TextView accessibilityStatus;
-    private Switch serviceSwitch;
+    private HeaderSwitch serviceSwitch;
     private Button chargingDoodleTabButton;
     private Button lockscreenEffectTabButton;
     private Button advancedTabButton;
@@ -191,6 +197,16 @@ public class ControlActivity extends Activity {
     private int selectedTab = TAB_LOCKSCREEN_EFFECT;
     private final KonamiCode konamiCode = new KonamiCode();
     private FrameLayout appScene;
+    private GraceBackdropView appBackdrop;
+    private WinterBackdropView winterBackdrop;
+    private boolean winterDecorationActive;
+    private final BroadcastReceiver winterDateReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (updateWinterBackdrop()) {
+                showTab(selectedTab, false, 0);
+            }
+        }
+    };
     private ScrollView mainScrollView;
     private AppearanceTransition.Snapshot pendingAppearanceTransition;
     private AppearanceTransition.Reveal appearanceReveal;
@@ -249,6 +265,7 @@ public class ControlActivity extends Activity {
     private final java.util.WeakHashMap<View, Integer> revealAnimationGenerations =
             new java.util.WeakHashMap<View, Integer>();
     private final HashSet<String> expandedTimingSections = new HashSet<String>();
+    private final HashSet<String> expandedEffectSettings = new HashSet<String>();
     private final HashMap<Integer, ArrayList<Switch>> highFrameRateSwitches =
             new HashMap<Integer, ArrayList<Switch>>();
     private boolean syncingHighFrameRateSwitches;
@@ -288,13 +305,20 @@ public class ControlActivity extends Activity {
                     STATE_EFFECT_FILTER, EFFECT_FILTER_ALL));
             advancedPage = savedInstanceState.getInt(
                     STATE_ADVANCED_PAGE, ADVANCED_PAGE_INDEX);
+            ArrayList<String> expanded = savedInstanceState.getStringArrayList(
+                    STATE_EXPANDED_EFFECT_SETTINGS);
+            if (expanded != null) expandedEffectSettings.addAll(expanded);
         }
 
         FrameLayout scene = new FrameLayout(this);
         appScene = scene;
-        scene.addView(new GraceBackdropView(), new FrameLayout.LayoutParams(
+        appBackdrop = new GraceBackdropView();
+        scene.addView(appBackdrop, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
+        winterBackdrop = new WinterBackdropView(this);
+        scene.addView(winterBackdrop, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         LinearLayout outer = new LinearLayout(this);
         outer.setOrientation(LinearLayout.VERTICAL);
@@ -311,6 +335,8 @@ public class ControlActivity extends Activity {
         root.setGravity(Gravity.TOP);
         root.setPadding(0, dp(8), 0, dp(24));
         root.setBackgroundColor(Color.TRANSPARENT);
+
+        updateWinterBackdrop();
 
         final View tabsView = tabSelector();
         root.addView(tabsView);
@@ -381,6 +407,8 @@ public class ControlActivity extends Activity {
                 pendingLockWallpaperPreview);
         outState.putInt(STATE_EFFECT_FILTER, effectFilter);
         outState.putInt(STATE_ADVANCED_PAGE, advancedPage);
+        outState.putStringArrayList(STATE_EXPANDED_EFFECT_SETTINGS,
+                new ArrayList<String>(expandedEffectSettings));
         outState.putInt(STATE_SCROLL_Y, mainScrollView == null ? 0 : mainScrollView.getScrollY());
         Bundle workshopDraft = EffectWorkshopDialog.snapshot(this);
         if (workshopDraft != null) outState.putBundle(STATE_WORKSHOP_DRAFT, workshopDraft);
@@ -411,12 +439,38 @@ public class ControlActivity extends Activity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        IntentFilter dates = new IntentFilter(Intent.ACTION_DATE_CHANGED);
+        dates.addAction(Intent.ACTION_TIME_CHANGED);
+        dates.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(winterDateReceiver, dates, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(winterDateReceiver, dates);
+        }
+    }
+
+    private boolean updateWinterBackdrop() {
+        boolean winter = seasonalAppTheme().christmasActive(easterEggUnlocked,
+                Calendar.getInstance());
+        boolean changed = winter != winterDecorationActive;
+        winterDecorationActive = winter;
+        winterBackdrop.update(winter, uiAnimationsEnabled());
+        appBackdrop.setVisibility(winter && winterBackdrop.getVisibility() == View.VISIBLE
+                ? View.GONE : View.VISIBLE);
+        serviceSwitch.setWinter(winter);
+        return changed;
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         if (AppAppearance.isDark(this) != darkMode) {
             recreate();
             return;
         }
+        updateWinterBackdrop();
         updateAccessibilityStatus();
         updateTouchBoxSummary();
         updateEffectProfilerSummary();
@@ -566,6 +620,7 @@ public class ControlActivity extends Activity {
 
     @Override
     protected void onStop() {
+        unregisterReceiver(winterDateReceiver);
         if (appearanceReveal != null) {
             appearanceReveal.finish();
             appearanceReveal = null;
@@ -750,7 +805,7 @@ public class ControlActivity extends Activity {
         }
         titleStack.addView(subtitle);
 
-        serviceSwitch = new Switch(this);
+        serviceSwitch = new HeaderSwitch();
         serviceSwitch.setText("");
         serviceSwitch.setTextSize(13f);
         serviceSwitch.setTextColor(COLOR_TEXT);
@@ -1015,6 +1070,7 @@ public class ControlActivity extends Activity {
         section.addView(infoText("You found the hidden customization menu."));
         section.addView(infoText("This section is currently under development and is not "
                 + "finished yet. Its features and layout may change in future updates."));
+        section.addView(seasonalAppThemeControls());
         section.addView(emojiTrailControls());
         section.addView(outlineButton("REMOVE EASTER EGG", new View.OnClickListener() {
             @Override
@@ -1023,6 +1079,85 @@ public class ControlActivity extends Activity {
             }
         }));
         return section;
+    }
+
+    private SeasonCalendar.AppTheme seasonalAppTheme() {
+        return SeasonCalendar.AppTheme.fromPreference(
+                prefs.getString(OverlayPrefs.SEASONAL_APP_THEME, null));
+    }
+
+    private View seasonalAppThemeControls() {
+        LinearLayout panel = verticalGroup();
+        styleInsetPanel(panel);
+        final SeasonCalendar.AppTheme current = seasonalAppTheme();
+        LinearLayout selector = new LinearLayout(this);
+        selector.setGravity(Gravity.CENTER_VERTICAL);
+        selector.setMinimumHeight(dp(64));
+        selector.setPaddingRelative(dp(14), dp(10), dp(10), dp(10));
+        selector.setBackground(controlRowBackground(false));
+
+        LinearLayout labels = verticalGroup();
+        labels.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        TextView title = new TextView(this);
+        title.setText("Seasonal app theme");
+        title.setTextSize(16f);
+        title.setTextColor(COLOR_TEXT);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        labels.addView(title);
+
+        TextView value = new TextView(this);
+        value.setText(current.label);
+        value.setTextSize(13f);
+        value.setTextColor(COLOR_MUTED);
+        labels.addView(value);
+        selector.addView(labels, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView chevron = new TextView(this);
+        chevron.setText("\u25BE");
+        chevron.setTextSize(23f);
+        chevron.setGravity(Gravity.CENTER);
+        chevron.setTextColor(COLOR_ACCENT_DEEP);
+        chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        selector.addView(chevron, new LinearLayout.LayoutParams(dp(36), dp(40)));
+
+        selector.setContentDescription("Seasonal app theme, " + current.label);
+        selector.setFocusable(true);
+        selector.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(View view,
+                    android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(view, info);
+                info.setClassName(Button.class.getName());
+                info.setCanOpenPopup(true);
+            }
+        });
+        selector.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                final SeasonCalendar.AppTheme[] themes = SeasonCalendar.AppTheme.values();
+                String[] labels = new String[themes.length];
+                for (int i = 0; i < themes.length; i++) {
+                    labels[i] = themes[i].label;
+                }
+                new AlertDialog.Builder(ControlActivity.this)
+                        .setTitle("Seasonal app theme")
+                        .setSingleChoiceItems(labels, current.ordinal(),
+                                new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                prefs.edit().putString(OverlayPrefs.SEASONAL_APP_THEME,
+                                        themes[which].value).apply();
+                                dialog.dismiss();
+                                updateWinterBackdrop();
+                                showTab(TAB_EASTER_EGG, false, 0);
+                            }
+                        })
+                        .show();
+            }
+        });
+        panel.addView(selector);
+        return panel;
     }
 
     private View emojiTrailControls() {
@@ -1416,7 +1551,9 @@ public class ControlActivity extends Activity {
         resetKonamiCode();
         OverlayPrefs.setEmojiTrailEnabled(this, false);
         easterEggUnlocked = false;
-        prefs.edit().putBoolean(OverlayPrefs.EASTER_EGG_UNLOCKED, false).apply();
+        prefs.edit().putBoolean(OverlayPrefs.EASTER_EGG_UNLOCKED, false)
+                .remove(OverlayPrefs.SEASONAL_APP_THEME).apply();
+        updateWinterBackdrop();
         if (easterEggTabButton != null) {
             easterEggTabButton.setVisibility(View.GONE);
         }
@@ -2206,6 +2343,11 @@ public class ControlActivity extends Activity {
 
     private View timeWindowControl(String label, String enabledKey,
             String startKey, String endKey) {
+        return timeWindowControl(label, enabledKey, startKey, endKey, false);
+    }
+
+    private View timeWindowControl(String label, String enabledKey,
+            String startKey, String endKey, boolean showRange) {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams panelParams = new LinearLayout.LayoutParams(
@@ -2213,31 +2355,49 @@ public class ControlActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         panelParams.setMargins(dp(8), 0, dp(8), dp(7));
         panel.setLayoutParams(panelParams);
-        panel.setBackgroundColor(Color.TRANSPARENT);
+        if (showRange) {
+            panel.setBackground(insetPanelBackground());
+        } else {
+            panel.setBackgroundColor(Color.TRANSPARENT);
+        }
 
         final LinearLayout times = new LinearLayout(this);
         times.setOrientation(LinearLayout.HORIZONTAL);
         times.setPadding(dp(8), 0, dp(8), dp(7));
-        TextView start = timeValueButton("From", startKey);
-        TextView end = timeValueButton("Until", endKey);
+        final boolean enabled = prefs.getBoolean(enabledKey, false);
+        Switch scheduleToggle = styledToggle(label, enabled);
+        Runnable updateLabel = new Runnable() {
+            @Override
+            public void run() {
+                if (showRange && scheduleToggle.isChecked()) {
+                    scheduleToggle.setText(label + "\n" + timeWindowValue(startKey)
+                            + "\u2013" + timeWindowValue(endKey));
+                } else {
+                    scheduleToggle.setText(label);
+                }
+            }
+        };
+        TextView start = timeValueButton("From", startKey, updateLabel);
+        TextView end = timeValueButton("Until", endKey, updateLabel);
         LinearLayout.LayoutParams valueParams = new LinearLayout.LayoutParams(
                 0, dp(48), 1f);
         valueParams.setMargins(dp(3), 0, dp(3), 0);
         times.addView(start, valueParams);
         times.addView(end, valueParams);
-        final boolean enabled = prefs.getBoolean(enabledKey, false);
-        Switch scheduleToggle = styledToggle(label, enabled);
+        updateLabel.run();
         scheduleToggle.setTextSize(13f);
+        scheduleToggle.setMinHeight(dp(48));
         scheduleToggle.setBackgroundColor(Color.TRANSPARENT);
         scheduleToggle.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(48)));
+                showRange ? LinearLayout.LayoutParams.WRAP_CONTENT : dp(48)));
         final String scheduleKey = enabledKey;
         scheduleToggle.setOnCheckedChangeListener(
                 new CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
                 prefs.edit().putBoolean(scheduleKey, isChecked).apply();
+                updateLabel.run();
                 setRevealState(times, isChecked, true);
             }
         });
@@ -2247,7 +2407,8 @@ public class ControlActivity extends Activity {
         return panel;
     }
 
-    private TextView timeValueButton(final String caption, final String key) {
+    private TextView timeValueButton(final String caption, final String key,
+            Runnable onTimeChanged) {
         final TextView button = new TextView(this);
         button.setTextColor(COLOR_ACCENT_DEEP);
         button.setTextSize(14f);
@@ -2270,6 +2431,7 @@ public class ControlActivity extends Activity {
                                 int value = hourOfDay * 60 + minute;
                                 prefs.edit().putInt(key, value).apply();
                                 updateTimeValueButton(button, caption, value);
+                                onTimeChanged.run();
                             }
                         }, stored / 60, stored % 60, true);
                 dialog.show();
@@ -2279,9 +2441,16 @@ public class ControlActivity extends Activity {
     }
 
     private void updateTimeValueButton(TextView button, String caption, int minute) {
+        button.setText(caption + "  " + formatTimeMinute(minute));
+    }
+
+    private String timeWindowValue(String key) {
+        return formatTimeMinute(prefs.getInt(key, OverlayPrefs.DEFAULT_TIME_START_MINUTE));
+    }
+
+    private String formatTimeMinute(int minute) {
         int value = OverlayPrefs.clampTimeMinute(minute);
-        button.setText(caption + "  " + String.format(Locale.US, "%02d:%02d",
-                value / 60, value % 60));
+        return String.format(Locale.US, "%02d:%02d", value / 60, value % 60);
     }
 
     private View chargingDoodleControls() {
@@ -2815,6 +2984,129 @@ public class ControlActivity extends Activity {
         return header;
     }
 
+    private View effectSetting(String label, String key, boolean primary, View details) {
+        LinearLayout group = verticalGroup();
+        if (primary) {
+            group.setBackground(controlRowBackground(false));
+        }
+
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout disclosure = new LinearLayout(this);
+        disclosure.setGravity(Gravity.CENTER_VERTICAL);
+        disclosure.setMinimumHeight(dp(52));
+        disclosure.setPaddingRelative(dp(8), dp(6), dp(4), dp(6));
+        TypedValue ripple = new TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
+                && ripple.resourceId != 0) {
+            disclosure.setBackgroundResource(ripple.resourceId);
+        }
+
+        TextView chevron = new TextView(this);
+        chevron.setTextColor(COLOR_ACCENT_DEEP);
+        chevron.setTextSize(15f);
+        chevron.setGravity(Gravity.CENTER);
+        chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        disclosure.addView(chevron, new LinearLayout.LayoutParams(
+                dp(20), LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        TextView title = new TextView(this);
+        title.setText(label);
+        title.setTextColor(COLOR_TEXT);
+        title.setTextSize(primary ? 16f : 15f);
+        if (primary) title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        title.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        disclosure.addView(title, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(disclosure, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Switch enabledSwitch = toggle("", key, true);
+        enabledSwitch.setContentDescription(label);
+        enabledSwitch.setBackgroundColor(Color.TRANSPARENT);
+        enabledSwitch.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        enabledSwitch.setPaddingRelative(0, 0, dp(9), 0);
+        row.addView(enabledSwitch, new LinearLayout.LayoutParams(dp(60), dp(52)));
+        group.addView(row);
+
+        LinearLayout branch = verticalGroup();
+        int guideColor = (COLOR_ACCENT_DEEP & 0x00ffffff) | 0x68000000;
+        LayerDrawable guide = new LayerDrawable(new Drawable[] {
+                solidDrawable(guideColor, dp(1), Color.TRANSPARENT, 0)
+        });
+        guide.setLayerGravity(0, Gravity.START | Gravity.FILL_VERTICAL);
+        guide.setLayerWidth(0, dp(2));
+        guide.setLayerInsetRelative(0, dp(17), 0, 0, dp(8));
+        branch.setBackground(guide);
+        branch.setPaddingRelative(dp(22), 0, 0, dp(4));
+        branch.addView(details);
+        group.addView(branch);
+        if (!primary) {
+            View divider = new View(this);
+            divider.setBackgroundColor(COLOR_DIVIDER);
+            group.addView(divider, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
+        }
+
+        boolean expanded = expandedEffectSettings.contains(key);
+        updateEffectDisclosure(disclosure, chevron, title, label, expanded);
+        setRevealState(branch, expanded, false);
+        disclosure.setFocusable(true);
+        disclosure.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                boolean next = !expandedEffectSettings.contains(key);
+                if (next) {
+                    expandedEffectSettings.add(key);
+                } else {
+                    expandedEffectSettings.remove(key);
+                }
+                updateEffectDisclosure(disclosure, chevron, title, label, next);
+                setRevealState(branch, next, true);
+            }
+        });
+        return group;
+    }
+
+    private void updateEffectDisclosure(View disclosure, TextView chevron,
+            TextView title, String label, boolean expanded) {
+        chevron.setText(expanded ? "\u25BE" : "\u25B8");
+        title.setTextColor(expanded ? COLOR_ACCENT_DEEP : COLOR_TEXT);
+        disclosure.setContentDescription((expanded ? "Collapse " : "Expand ") + label + " settings");
+    }
+
+    private View unlockEffectSettings() {
+        LinearLayout effectDetails = verticalGroup();
+        effectDetails.addView(timeWindowControl("Unlock effect active hours",
+                OverlayPrefs.UNLOCK_EFFECT_TIME_ENABLED, OverlayPrefs.UNLOCK_EFFECT_TIME_START,
+                OverlayPrefs.UNLOCK_EFFECT_TIME_END, true));
+        effectDetails.addView(effectSetting("Unlock effect sound",
+                OverlayPrefs.UNLOCK_EFFECT_SOUND_ENABLED, false,
+                timeWindowControl("Unlock sound active hours",
+                        OverlayPrefs.UNLOCK_EFFECT_SOUND_TIME_ENABLED,
+                        OverlayPrefs.UNLOCK_EFFECT_SOUND_TIME_START,
+                        OverlayPrefs.UNLOCK_EFFECT_SOUND_TIME_END, true)));
+        effectDetails.addView(effectSetting("Lock effect sound", OverlayPrefs.LOCK_SOUND_ENABLED,
+                false, timeWindowControl("Lock sound active hours",
+                        OverlayPrefs.LOCK_SOUND_TIME_ENABLED, OverlayPrefs.LOCK_SOUND_TIME_START,
+                        OverlayPrefs.LOCK_SOUND_TIME_END, true)));
+
+        LinearLayout hintDetails = verticalGroup();
+        hintDetails.addView(timeWindowControl("Unlock hint active hours",
+                OverlayPrefs.UNLOCK_HINT_TIME_ENABLED, OverlayPrefs.UNLOCK_HINT_TIME_START,
+                OverlayPrefs.UNLOCK_HINT_TIME_END, true));
+        hintDetails.addView(effectSetting("Hint sounds", OverlayPrefs.UNLOCK_HINT_SOUND_ENABLED,
+                false, timeWindowControl("Hint sound active hours",
+                        OverlayPrefs.UNLOCK_HINT_SOUND_TIME_ENABLED,
+                        OverlayPrefs.UNLOCK_HINT_SOUND_TIME_START,
+                        OverlayPrefs.UNLOCK_HINT_SOUND_TIME_END, true)));
+        effectDetails.addView(effectSetting("Unlock hints", OverlayPrefs.UNLOCK_HINT_ENABLED,
+                false, hintDetails));
+        return effectSetting("Enable unlock effect on lockscreen", OverlayPrefs.UNLOCK_EFFECT_ENABLED,
+                true, effectDetails);
+    }
+
     private View effectSelector() {
         highFrameRateSwitches.clear();
         LinearLayout root = verticalGroup();
@@ -2831,47 +3123,9 @@ public class ControlActivity extends Activity {
         controlsParams.setMargins(0, 0, 0, dp(12));
         controls.setLayoutParams(controlsParams);
         styleCard(controls);
-        controls.addView(sectionTitle("Unlock effect"));
 
         int current = pendingUnlockEffect >= 0 ? pendingUnlockEffect : OverlayPrefs.unlockEffect(this);
-        LinearLayout effectTiming = verticalGroup();
-        effectTiming.addView(timeWindowControl("Effect active hours",
-                OverlayPrefs.UNLOCK_EFFECT_TIME_ENABLED,
-                OverlayPrefs.UNLOCK_EFFECT_TIME_START,
-                OverlayPrefs.UNLOCK_EFFECT_TIME_END));
-
-        LinearLayout effectSoundTiming = verticalGroup();
-        effectSoundTiming.addView(timeWindowControl("Effect sound active hours",
-                OverlayPrefs.UNLOCK_EFFECT_SOUND_TIME_ENABLED,
-                OverlayPrefs.UNLOCK_EFFECT_SOUND_TIME_START,
-                OverlayPrefs.UNLOCK_EFFECT_SOUND_TIME_END));
-
-        LinearLayout lockSoundTiming = verticalGroup();
-        lockSoundTiming.addView(timeWindowControl("Lock sound active hours",
-                OverlayPrefs.LOCK_SOUND_TIME_ENABLED,
-                OverlayPrefs.LOCK_SOUND_TIME_START,
-                OverlayPrefs.LOCK_SOUND_TIME_END));
-
-        LinearLayout effectExtras = verticalGroup();
-        effectExtras.addView(toggleWithAutomation("Effect sounds",
-                OverlayPrefs.UNLOCK_EFFECT_SOUND_ENABLED,
-                true,
-                "lockscreen_effect_sound",
-                effectSoundTiming,
-                null));
-        effectExtras.addView(toggleWithAutomation("Lock effect sound",
-                OverlayPrefs.LOCK_SOUND_ENABLED,
-                true,
-                "lockscreen_lock_sound",
-                lockSoundTiming,
-                null));
-
-        controls.addView(toggleWithAutomation("Unlock effect on lockscreen",
-                OverlayPrefs.UNLOCK_EFFECT_ENABLED,
-                true,
-                "lockscreen_effect",
-                effectTiming,
-                effectExtras));
+        controls.addView(unlockEffectSettings());
         View backgroundWarning = missingColormapWarning(current);
         if (backgroundWarning != null) {
             root.addView(backgroundWarning);
@@ -8018,9 +8272,15 @@ public class ControlActivity extends Activity {
     }
 
     private GradientDrawable cardBackground(boolean accent) {
+        int top = uiColor(Color.argb(252, 255, 255, 255), appearance.surface);
+        int bottom = uiColor(Color.rgb(249, 252, 253), Color.rgb(21, 31, 42));
+        if (winterDecorationActive) {
+            top = (top & 0x00ffffff) | (uiColor(233, 201) << 24);
+            bottom = (bottom & 0x00ffffff) | (uiColor(230, 191) << 24);
+        }
         return gradient(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[] {uiColor(Color.argb(252, 255, 255, 255), appearance.surface), uiColor(Color.rgb(249, 252, 253), Color.rgb(21, 31, 42))},
+                new int[] {top, bottom},
                 dp(22),
                 accent ? uiColor(Color.rgb(198, 224, 226), Color.rgb(49, 88, 94)) : Color.argb(105, 170, 192, 204),
                 dp(1));
@@ -8260,6 +8520,52 @@ public class ControlActivity extends Activity {
         slider.setProgressBackgroundTintList(new ColorStateList(
                 new int[][] {new int[] {}},
                 new int[] {uiColor(Color.rgb(198, 211, 227), appearance.divider)}));
+    }
+
+    private final class HeaderSwitch extends Switch {
+        private final Paint hatPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path hat = new Path();
+        private boolean winter;
+
+        HeaderSwitch() {
+            super(ControlActivity.this);
+        }
+
+        void setWinter(boolean winter) {
+            if (this.winter != winter) {
+                this.winter = winter;
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            if (!winter || !isChecked()) {
+                return;
+            }
+            Rect thumb = getThumbDrawable().getBounds();
+            float unit = thumb.width() / 24f;
+            float x = thumb.exactCenterX();
+            float y = Math.max(12f * unit, thumb.top + 6f * unit);
+            canvas.save();
+            canvas.translate(x, y);
+            canvas.scale(unit, unit);
+            canvas.rotate(-12f);
+            hat.reset();
+            hat.moveTo(-9f, -1f);
+            hat.cubicTo(-8f, -6f, -4f, -12f, 0f, -11f);
+            hat.cubicTo(5f, -11f, 7f, -6f, 11f, -7f);
+            hat.cubicTo(9f, -4f, 6f, -5f, 4f, -7f);
+            hat.lineTo(8f, -1f);
+            hat.close();
+            hatPaint.setColor(0xffda3046);
+            canvas.drawPath(hat, hatPaint);
+            hatPaint.setColor(0xfffff8ef);
+            canvas.drawRoundRect(-10f, -2f, 9f, 2f, 2f, 2f, hatPaint);
+            canvas.drawCircle(11f, -7f, 2.4f, hatPaint);
+            canvas.restore();
+        }
     }
 
     private final class GraceBackdropView extends View {

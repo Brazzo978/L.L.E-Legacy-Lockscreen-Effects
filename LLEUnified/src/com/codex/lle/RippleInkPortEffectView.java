@@ -8,7 +8,6 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
-import android.media.SoundPool;
 import android.opengl.GLSurfaceView;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -26,13 +25,8 @@ public final class RippleInkPortEffectView extends GLSurfaceView
         implements UnlockEffectRenderer, BackgroundSourceRenderer, UnlockEffectReadiness,
         RippleInkPortGlesRenderer.Host {
     public static final int DEFAULT_PALETTE_SLOT = 4;
-    private static final int MODERN_DRAG_RIPPLE_THRESHOLD_PX = 180;
-    private static final int REFERENCE_SHORT_SIDE_PX = 720;
-
     private final RippleInkPortGlesRenderer rippleRenderer;
-    private final SoundPool soundPool;
-    private final int downSound;
-    private final int upSound;
+    private final RippleTouchAudio touchAudio;
     private final Object readinessLock = new Object();
     private final Object bitmapLock = new Object();
     private volatile boolean destroyed;
@@ -47,14 +41,10 @@ public final class RippleInkPortEffectView extends GLSurfaceView
     private Bitmap ownedReflection;
     private float lastLocalX;
     private float lastLocalY;
-    private float lastSoundX;
-    private float lastSoundY;
-    private float dragSoundDistance;
-    private float lastStylusPressure = 1.0f;
     private float activeGesturePressure = 1.0f;
     private boolean activeGestureInkEnabled = true;
-    private long gestureDownAtMs;
     private volatile int animationGeneration;
+    private volatile int affordanceGeneration;
     private Runnable affordanceRunnable;
 
     public RippleInkPortEffectView(Context context) {
@@ -73,13 +63,7 @@ public final class RippleInkPortEffectView extends GLSurfaceView
         this.highFrameRateEnabled = highFrameRateEnabled;
         rippleRenderer = new RippleInkPortGlesRenderer(
                 this, paletteSlot, highFrameRateEnabled, EffectWorkshopPrefs.values(context, 27));
-        soundPool = new SoundPool.Builder()
-                .setMaxStreams(6)
-                .setAudioAttributes(EffectAudio.soundPoolAttributes(context))
-                .build();
-        // These resources are byte-identical to the demo host's ve_ripple_down/up assets.
-        downSound = soundPool.load(context, R.raw.s3_ripple_down, 1);
-        upSound = soundPool.load(context, R.raw.s3_ripple_up, 1);
+        touchAudio = new RippleTouchAudio(context, "LLERippleInkPort", 10);
         ownedReflection = createBundledProceduralReflection(context);
         if (ownedReflection != null) {
             // This happens before setRenderer(), so no cross-thread GL call is involved.
@@ -187,8 +171,7 @@ public final class RippleInkPortEffectView extends GLSurfaceView
     }
 
     public void beginStylusGesture(float screenX, float screenY, float pressure) {
-        lastStylusPressure = normalizePressure(pressure);
-        beginGestureWithPressure(screenX, screenY, lastStylusPressure, true);
+        beginGestureWithPressure(screenX, screenY, normalizePressure(pressure), true);
     }
 
     public void beginWaterOnlyGesture(float screenX, float screenY) {
@@ -201,15 +184,9 @@ public final class RippleInkPortEffectView extends GLSurfaceView
 
     private void beginGestureWithPressure(float screenX, float screenY, float pressure,
             boolean inkEnabled) {
-        cancelAffordance();
         float[] local = toLocal(screenX, screenY);
-        gestureDownAtMs = SystemClock.uptimeMillis();
-        lastSoundX = local[0];
-        lastSoundY = local[1];
-        dragSoundDistance = 0.0f;
         activeGesturePressure = pressure;
         activeGestureInkEnabled = inkEnabled;
-        play(downSound);
         routeTouch(RippleInkPortEngine.ACTION_DOWN, local[0], local[1], pressure,
             SystemClock.uptimeMillis(), inkEnabled);
     }
@@ -220,8 +197,7 @@ public final class RippleInkPortEffectView extends GLSurfaceView
     }
 
     public void updateStylusGesture(float screenX, float screenY, float pressure) {
-        lastStylusPressure = normalizePressure(pressure);
-        updateGestureWithPressure(screenX, screenY, lastStylusPressure, true);
+        updateGestureWithPressure(screenX, screenY, normalizePressure(pressure), true);
     }
 
     public void updateWaterOnlyGesture(float screenX, float screenY) {
@@ -235,49 +211,26 @@ public final class RippleInkPortEffectView extends GLSurfaceView
     private void updateGestureWithPressure(float screenX, float screenY, float pressure,
             boolean inkEnabled) {
         float[] local = toLocal(screenX, screenY);
-        float soundDx = local[0] - lastSoundX;
-        float soundDy = local[1] - lastSoundY;
-        dragSoundDistance += (float) Math.sqrt(soundDx * soundDx + soundDy * soundDy);
-        lastSoundX = local[0];
-        lastSoundY = local[1];
         activeGesturePressure = pressure;
         activeGestureInkEnabled = inkEnabled;
-        if (dragSoundDistance > dragRippleThresholdPx()) {
-            play(downSound);
-            dragSoundDistance = 0.0f;
-        }
         routeTouch(RippleInkPortEngine.ACTION_MOVE, local[0], local[1], pressure,
             SystemClock.uptimeMillis(), inkEnabled);
     }
 
     @Override
     public void finishGesture(boolean completed) {
-        finishGestureWithPressure(completed, 1.0f);
+        finishLocalGesture(lastLocalX, lastLocalY, activeGesturePressure, activeGestureInkEnabled);
     }
 
-    public void finishStylusGesture(boolean completed) {
-        finishGestureWithPressure(completed, lastStylusPressure, true);
+    void finishGestureAt(float screenX, float screenY, float pressure, boolean inkEnabled) {
+        float[] local = toLocal(screenX, screenY);
+        finishLocalGesture(local[0], local[1], normalizePressure(pressure), inkEnabled);
     }
 
-    public void finishWaterOnlyGesture(boolean completed) {
-        finishGestureWithPressure(completed, 0.0f, false);
-    }
-
-    private void finishGestureWithPressure(boolean completed, float pressure) {
-        finishGestureWithPressure(completed, pressure, true);
-    }
-
-    private void finishGestureWithPressure(boolean completed, float pressure,
+    private void finishLocalGesture(float localX, float localY, float pressure,
             boolean inkEnabled) {
-        long heldForMs = SystemClock.uptimeMillis() - gestureDownAtMs;
-        routeTouch(RippleInkPortEngine.ACTION_UP, lastLocalX, lastLocalY, pressure,
+        routeTouch(RippleInkPortEngine.ACTION_UP, localX, localY, pressure,
             SystemClock.uptimeMillis(), inkEnabled);
-        dragSoundDistance = 0.0f;
-        if (completed) {
-            play(upSound);
-        } else if (heldForMs > 600L) {
-            play(downSound);
-        }
         activeGesturePressure = 1.0f;
         activeGestureInkEnabled = true;
     }
@@ -290,7 +243,6 @@ public final class RippleInkPortEffectView extends GLSurfaceView
     public void cancelGesture() {
         routeTouch(RippleInkPortEngine.ACTION_CANCEL, lastLocalX, lastLocalY,
                 activeGesturePressure, SystemClock.uptimeMillis(), activeGestureInkEnabled);
-        dragSoundDistance = 0.0f;
         activeGesturePressure = 1.0f;
         activeGestureInkEnabled = true;
     }
@@ -319,20 +271,32 @@ public final class RippleInkPortEffectView extends GLSurfaceView
     }
 
     @Override
-    public void showUnlockAffordance(final Rect screenRect, long startDelayMs) {
+    public void showUnlockAffordance(Rect screenRect, long startDelayMs) {
         cancelAffordance();
         if (screenRect == null || !canAcceptCommands()) {
             return;
         }
+        final Rect target = new Rect(screenRect);
+        final int generation = affordanceGeneration;
         affordanceRunnable = new Runnable() {
             @Override
             public void run() {
-                if (!canAcceptCommands()) {
+                affordanceRunnable = null;
+                if (!canAcceptCommands() || generation != affordanceGeneration
+                        || !OverlayPrefs.unlockHintAllowedNow(getContext())) {
                     return;
                 }
-                // Samsung affordance invokes only the water ripple helper. It never sends a
-                // synthetic RippleInk onTouch DOWN/UP pair, which would create a false cloud.
-                // The app-owned water path is refreshed by the normal renderer wake-up here.
+                final float[] local = toLocal(target.centerX(), target.centerY());
+                ++animationGeneration;
+                queueEvent(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (canAcceptCommands() && generation == affordanceGeneration) {
+                            rippleRenderer.injectAffordance(local[0], local[1]);
+                        }
+                    }
+                });
+                activateContinuousRendering();
                 requestRender();
             }
         };
@@ -481,6 +445,7 @@ public final class RippleInkPortEffectView extends GLSurfaceView
             return;
         }
         paused = true;
+        cancelAffordance();
         try {
             queueEvent(new Runnable() {
                 @Override
@@ -520,7 +485,7 @@ public final class RippleInkPortEffectView extends GLSurfaceView
         }
         destroyed = true;
         cancelAffordance();
-        soundPool.release();
+        touchAudio.release();
         try {
             queueEvent(new Runnable() {
                 @Override
@@ -551,6 +516,9 @@ public final class RippleInkPortEffectView extends GLSurfaceView
         if (!canAcceptCommands()) {
             return;
         }
+        if (action == RippleInkPortEngine.ACTION_DOWN) {
+            cancelAffordance();
+        }
         lastLocalX = localX;
         lastLocalY = localY;
         ++animationGeneration;
@@ -561,8 +529,15 @@ public final class RippleInkPortEffectView extends GLSurfaceView
         queueEvent(new Runnable() {
             @Override
             public void run() {
-                rippleRenderer.handleFinger(action, localX, localY, pressure, eventTimeMs,
-                        inkEnabled);
+                RippleInkPortEngine.TouchFeedback feedback = rippleRenderer.handleFinger(
+                        action, localX, localY, pressure, eventTimeMs, inkEnabled);
+                if (canAcceptCommands()) {
+                    if (feedback == RippleInkPortEngine.TouchFeedback.CONTACT) {
+                        touchAudio.play(true);
+                    } else if (feedback == RippleInkPortEngine.TouchFeedback.DRAG) {
+                        touchAudio.play(false);
+                    }
+                }
             }
         });
         requestRender();
@@ -591,26 +566,12 @@ public final class RippleInkPortEffectView extends GLSurfaceView
         return new float[]{screenX - location[0], screenY - location[1]};
     }
 
-    private int dragRippleThresholdPx() {
-        int shortSide = Math.min(getWidth(), getHeight());
-        if (shortSide <= 0) return MODERN_DRAG_RIPPLE_THRESHOLD_PX;
-        int scaled = Math.round(MODERN_DRAG_RIPPLE_THRESHOLD_PX
-                * (shortSide / (float) REFERENCE_SHORT_SIDE_PX));
-        return Math.max(MODERN_DRAG_RIPPLE_THRESHOLD_PX, scaled);
-    }
-
     private boolean canAcceptCommands() {
         return !destroyed && !paused;
     }
 
-    private void play(int soundId) {
-        if (!destroyed && soundId != 0
-                && OverlayPrefs.unlockEffectSoundAllowedNow(getContext())) {
-            soundPool.play(soundId, 1.0f, 1.0f, 0, 0, 1.0f);
-        }
-    }
-
     private void cancelAffordance() {
+        ++affordanceGeneration;
         if (affordanceRunnable != null) {
             removeCallbacks(affordanceRunnable);
             affordanceRunnable = null;

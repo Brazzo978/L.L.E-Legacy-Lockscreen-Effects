@@ -83,8 +83,14 @@ typedef struct InkStockPreset {
     float backward_step;
     bool add_ink;
     bool add_velocity_segment;
+    float segment_start_x;
+    float segment_start_y;
+    float segment_end_x;
+    float segment_end_y;
 } InkStockPreset;
 
+static InkStockPreset g_ink_next_preset;
+static InkStockPreset current_ink_preset(void);
 static void set_last_error(const char *message);
 static bool upload_ink_velocity(void);
 
@@ -125,6 +131,7 @@ static void reset_ink_touch_state(void) {
     g_ink_anchor_x = 0.0f;
     g_ink_anchor_y = 0.0f;
     g_ink_random_state = 0x4e34494eU;
+    g_ink_next_preset = current_ink_preset();
 }
 
 static void abandon_ink_surfaces(void) {
@@ -206,6 +213,10 @@ static InkStockPreset current_ink_preset(void) {
         preset.velocity_dissipation = 0.96f;
         preset.density_dissipation = 0.99f;
         preset.add_velocity_segment = true;
+        preset.segment_start_x = g_ink_previous_x;
+        preset.segment_start_y = g_ink_previous_y;
+        preset.segment_end_x = g_ink_current_x;
+        preset.segment_end_y = g_ink_current_y;
     } else if (g_ink_touch_mode == 1) {
         preset.add_radius = 25.0f;
         preset.add_impulse = 150.0f;
@@ -246,8 +257,8 @@ static void add_fast_ink_segment_velocity(const InkStockPreset *preset) {
     if (preset == NULL || !preset->add_velocity_segment) return;
     const int width = g_ink_fluid_width;
     const int height = g_ink_fluid_height;
-    const float segment_x = g_ink_current_x - g_ink_previous_x;
-    const float segment_y = g_ink_current_y - g_ink_previous_y;
+    const float segment_x = preset->segment_end_x - preset->segment_start_x;
+    const float segment_y = preset->segment_end_y - preset->segment_start_y;
     const float segment_length = sqrtf(segment_x * segment_x + segment_y * segment_y);
     if (segment_length <= 0.001f) return;
     const float direction_x = segment_x / segment_length;
@@ -258,12 +269,12 @@ static void add_fast_ink_segment_velocity(const InkStockPreset *preset) {
         for (int x = 1; x < width - 1; ++x) {
             const float screen_x = ((float) x + 0.5f)
                     * (float) g_ink_viewport_width / (float) width;
-            const float relative_x = screen_x - g_ink_previous_x;
-            const float relative_y = screen_y - g_ink_previous_y;
+            const float relative_x = screen_x - preset->segment_start_x;
+            const float relative_y = screen_y - preset->segment_start_y;
             const float along = direction_x * relative_x + direction_y * relative_y;
             if (along <= 0.0f || along >= segment_length) continue;
-            const float projected_x = g_ink_previous_x + along * direction_x;
-            const float projected_y = g_ink_previous_y + along * direction_y;
+            const float projected_x = preset->segment_start_x + along * direction_x;
+            const float projected_y = preset->segment_start_y + along * direction_y;
             const float from_projection_x = screen_x - projected_x;
             const float from_projection_y = screen_y - projected_y;
             const float distance = sqrtf(from_projection_x * from_projection_x
@@ -271,9 +282,9 @@ static void add_fast_ink_segment_velocity(const InkStockPreset *preset) {
             if (distance >= preset->add_radius) continue;
             const int index = y * width + x;
             g_ink_flow_x[index] += distance * 0.1f * (
-                    from_projection_x + g_ink_current_x - projected_x);
+                    from_projection_x + preset->segment_end_x - projected_x);
             g_ink_flow_y[index] += distance * 0.1f * (
-                    from_projection_y + g_ink_current_y - projected_y);
+                    from_projection_y + preset->segment_end_y - projected_y);
         }
     }
 }
@@ -460,14 +471,41 @@ Java_com_codex_lle_S3RippleLifecycleNative_nativeBridgeVersion(
         jclass clazz) {
     (void) env;
     (void) clazz;
-    return 3;
+    return 4;
+}
+
+static bool upload_static_mesh(JNIEnv *env, jfloatArray vertices, jshortArray indices) {
+    if (vertices == NULL || indices == NULL) {
+        set_last_error("missing fixed ripple geometry");
+        return false;
+    }
+    const jsize vertex_count = (*env)->GetArrayLength(env, vertices);
+    const jsize index_count = (*env)->GetArrayLength(env, indices);
+    jfloat *positions = (*env)->GetFloatArrayElements(env, vertices, NULL);
+    if (positions == NULL) {
+        set_last_error("fixed ripple positions unavailable");
+        return false;
+    }
+    jshort *elements = (*env)->GetShortArrayElements(env, indices, NULL);
+    bool uploaded = false;
+    if (elements != NULL) {
+        uploaded = lle_ripple_overlay_upload_static_mesh(&g_overlay,
+                positions, (GLsizei) vertex_count, (const uint16_t *) elements,
+                (GLsizei) index_count, g_last_error, sizeof(g_last_error));
+        (*env)->ReleaseShortArrayElements(env, indices, elements, JNI_ABORT);
+    } else {
+        set_last_error("fixed ripple indices unavailable");
+    }
+    (*env)->ReleaseFloatArrayElements(env, vertices, positions, JNI_ABORT);
+    return uploaded;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_codex_lle_S3RippleLifecycleNative_nativeInitGpu(
         JNIEnv *env,
-        jclass clazz) {
-    (void) env;
+        jclass clazz,
+        jfloatArray vertices_array,
+        jshortArray indices_array) {
     (void) clazz;
     clear_last_error();
     reset_workshop();
@@ -500,6 +538,12 @@ Java_com_codex_lle_S3RippleLifecycleNative_nativeInitGpu(
             __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, "%s", g_last_error);
         }
         lle_ripple_overlay_abandon(&g_overlay);
+        lle_ripple_gles_destroy(&g_gles);
+        g_initialized = false;
+        return JNI_FALSE;
+    }
+    if (!upload_static_mesh(env, vertices_array, indices_array)) {
+        lle_ripple_overlay_destroy(&g_overlay);
         lle_ripple_gles_destroy(&g_gles);
         g_initialized = false;
         return JNI_FALSE;
@@ -664,7 +708,9 @@ Java_com_codex_lle_S3RippleLifecycleNative_nativeAdvanceInk(
         return JNI_FALSE;
     }
 
-    InkStockPreset preset = current_ink_preset();
+    /* Indigo draws with the previous tick's preset and the latest pointer.
+     * The CPU uses the segment saved when that preset was prepared. */
+    InkStockPreset preset = g_ink_next_preset;
     preset.add_radius *= g_workshop_radius;
     preset.add_impulse *= g_workshop_impulse;
     preset.velocity_impulse *= g_workshop_velocity;
@@ -735,6 +781,7 @@ Java_com_codex_lle_S3RippleLifecycleNative_nativeAdvanceInk(
 
     /* Prepare the stock CPU velocity map for the next rendered frame. */
     advance_ink_velocity(&preset);
+    g_ink_next_preset = current_ink_preset();
     if (g_ink_touch_state == 1) {
         ++g_ink_press_step;
         if (g_ink_press_step > 12 && g_ink_last_action != 2) {
@@ -790,7 +837,7 @@ Java_com_codex_lle_S3RippleLifecycleNative_nativeInjectInk(
         g_ink_finger_down = true;
         g_ink_touch_state = 1;
         g_ink_touch_mode = -1;
-        g_ink_press_step = 1;
+        g_ink_press_step = 0;
         g_ink_motion_count = 0;
         g_ink_current_x = current_x;
         g_ink_current_y = flipped_current_y;
@@ -958,9 +1005,7 @@ Java_com_codex_lle_S3RippleLifecycleNative_nativeRender(
         JNIEnv *env,
         jclass clazz,
         jboolean with_ink,
-        jfloatArray vertices_array,
         jfloatArray heights_array,
-        jshortArray indices_array,
         jfloatArray mvp_array,
         jint viewport_width,
         jint viewport_height,
@@ -979,51 +1024,37 @@ Java_com_codex_lle_S3RippleLifecycleNative_nativeRender(
     clear_last_error();
     if (!g_initialized || !g_overlay_initialized
             || (with_ink && !g_ink_initialized)
-            || vertices_array == NULL || heights_array == NULL
-            || indices_array == NULL || mvp_array == NULL
+            || heights_array == NULL || mvp_array == NULL
             || viewport_width <= 0 || viewport_height <= 0) {
         set_last_error("invalid normal render state");
         return JNI_FALSE;
     }
 
-    const jsize vertex_count = (*env)->GetArrayLength(env, vertices_array);
     const jsize height_count = (*env)->GetArrayLength(env, heights_array);
-    const jsize index_count = (*env)->GetArrayLength(env, indices_array);
     const jsize matrix_count = (*env)->GetArrayLength(env, mvp_array);
-    if (vertex_count <= 0 || height_count <= 0 || index_count <= 0 || matrix_count < 16) {
+    if (height_count != g_overlay.static_vertex_float_count || matrix_count < 16) {
         set_last_error("invalid normal render arrays");
         return JNI_FALSE;
     }
 
-    jfloat *vertices = (*env)->GetFloatArrayElements(env, vertices_array, NULL);
+    jfloat mvp[16];
+    (*env)->GetFloatArrayRegion(env, mvp_array, 0, 16, mvp);
+    if ((*env)->ExceptionCheck(env)) {
+        set_last_error("ripple transform unavailable");
+        return JNI_FALSE;
+    }
     jfloat *heights = (*env)->GetFloatArrayElements(env, heights_array, NULL);
-    jshort *indices = (*env)->GetShortArrayElements(env, indices_array, NULL);
-    jfloat *mvp = (*env)->GetFloatArrayElements(env, mvp_array, NULL);
-    if (vertices == NULL || heights == NULL || indices == NULL || mvp == NULL) {
-        if (vertices != NULL) {
-            (*env)->ReleaseFloatArrayElements(env, vertices_array, vertices, JNI_ABORT);
-        }
-        if (heights != NULL) {
-            (*env)->ReleaseFloatArrayElements(env, heights_array, heights, JNI_ABORT);
-        }
-        if (indices != NULL) {
-            (*env)->ReleaseShortArrayElements(env, indices_array, indices, JNI_ABORT);
-        }
-        if (mvp != NULL) {
-            (*env)->ReleaseFloatArrayElements(env, mvp_array, mvp, JNI_ABORT);
-        }
-        set_last_error("JNI array acquisition failed");
+    if (heights == NULL) {
+        set_last_error("ripple heights unavailable");
         return JNI_FALSE;
     }
 
     LleRippleRenderArgs args;
     memset(&args, 0, sizeof(args));
-    args.vertices = vertices;
     args.heights = heights;
-    args.indices = (const uint16_t *) indices;
-    args.vertex_float_count = (GLsizei) vertex_count;
+    args.vertex_float_count = g_overlay.static_vertex_float_count;
     args.height_float_count = (GLsizei) height_count;
-    args.index_count = (GLsizei) index_count;
+    args.index_count = g_overlay.static_index_count;
     args.mvp = mvp;
     args.viewport_width = (GLsizei) viewport_width;
     args.viewport_height = (GLsizei) viewport_height;
@@ -1059,10 +1090,7 @@ Java_com_codex_lle_S3RippleLifecycleNative_nativeRender(
             &overlay_options,
             g_last_error,
             sizeof(g_last_error));
-    (*env)->ReleaseFloatArrayElements(env, vertices_array, vertices, JNI_ABORT);
     (*env)->ReleaseFloatArrayElements(env, heights_array, heights, JNI_ABORT);
-    (*env)->ReleaseShortArrayElements(env, indices_array, indices, JNI_ABORT);
-    (*env)->ReleaseFloatArrayElements(env, mvp_array, mvp, JNI_ABORT);
 
     if (!rendered) {
         if (g_last_error[0] == '\0') {

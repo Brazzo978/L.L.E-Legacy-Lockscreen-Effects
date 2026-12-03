@@ -32,6 +32,34 @@ public final class SeasonCalendarTest {
         if (SeasonCalendar.normalize(99) != SeasonCalendar.EUROPE_AMERICA) {
             throw new AssertionError("unknown calendar must fall back to Europe/America");
         }
+        assertWinterBackdrop(false, 2026, Calendar.NOVEMBER, 30);
+        assertWinterBackdrop(true, 2026, Calendar.DECEMBER, 1);
+        assertWinterBackdrop(true, 2026, Calendar.DECEMBER, 31);
+        assertWinterBackdrop(true, 2027, Calendar.JANUARY, 1);
+        assertWinterBackdrop(true, 2027, Calendar.JANUARY, 8);
+        assertWinterBackdrop(false, 2027, Calendar.JANUARY, 9);
+        Calendar duringSeason = new GregorianCalendar(2027, Calendar.JANUARY, 8);
+        Calendar outsideSeason = new GregorianCalendar(2027, Calendar.JANUARY, 9);
+        if (!SeasonCalendar.AppTheme.CHRISTMAS.christmasActive(true, outsideSeason)
+                || SeasonCalendar.AppTheme.CHRISTMAS.christmasActive(false, outsideSeason)
+                || SeasonCalendar.AppTheme.fromPreference("unknown").christmasActive(
+                        true, outsideSeason)
+                || !SeasonCalendar.AppTheme.AUTOMATIC.christmasActive(false, duringSeason)) {
+            throw new AssertionError("incorrect seasonal app theme override");
+        }
+        SeasonCalendar.AppTheme off = SeasonCalendar.AppTheme.fromPreference("off");
+        if (off != SeasonCalendar.AppTheme.OFF || off.christmasActive(true, duringSeason)
+                || off.christmasActive(true, outsideSeason)
+                || !off.christmasActive(false, duringSeason)) {
+            throw new AssertionError("Off must suppress Christmas only while the override is available");
+        }
+    }
+
+    private static void assertWinterBackdrop(boolean expected, int year, int month, int day) {
+        Calendar calendar = new GregorianCalendar(year, month, day);
+        if (SeasonCalendar.winterBackdropActive(calendar) != expected) {
+            throw new AssertionError("unexpected winter backdrop state on " + calendar.getTime());
+        }
     }
 
     private static void assertSeason(String label, int expected, int profile,

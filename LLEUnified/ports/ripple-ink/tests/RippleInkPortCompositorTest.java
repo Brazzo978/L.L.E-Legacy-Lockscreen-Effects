@@ -446,8 +446,8 @@ public final class RippleInkPortCompositorTest {
                 renderer.contains("int stockX = (int) x;")
                         && renderer.contains("int stockY = (int) y;")
                         && renderer.contains("float stockPressure = Math.max(0.0f, Math.min(1.0f, pressure));")
-                        && renderer.contains(
-                                "engine.handleFinger(action, stockX, stockY, stockPressure, eventTimeMs)")
+                        && renderer.contains("engine.handlePointer(action, stockX, stockY,")
+                        && renderer.contains("inkEnabled ? stockPressure : 0.0f, eventTimeMs, inkEnabled)")
                         && renderer.contains("void publishFinger(int action, float x, float y, float pressure)"));
     }
 

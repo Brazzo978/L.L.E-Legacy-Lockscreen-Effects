@@ -37,8 +37,6 @@ public final class RippleInkPortEngine {
     static final float INK_RADIUS = 2.0f;
     static final float INK_IMPULSE_DENSITY = 200.0f;
     static final long LONG_PRESS_RIPPLE_MS = 600L;
-    private static final int MODERN_DRAG_RIPPLE_THRESHOLD_PX = 180;
-    private static final int REFERENCE_SHORT_SIDE_PX = 720;
 
     private static final int SIMULATION_HZ = 60;
     private static final int MAX_SIMULATION_STEPS = 4;
@@ -242,7 +240,8 @@ public final class RippleInkPortEngine {
             float localY,
             float pressure,
             long eventTimeMs) {
-        return handlePointer(action, localX, localY, pressure, eventTimeMs, true);
+        return handlePointer(action, localX, localY, pressure, eventTimeMs, true)
+                != TouchFeedback.IGNORED;
     }
 
     public boolean handleWaterOnly(
@@ -250,10 +249,15 @@ public final class RippleInkPortEngine {
             float localX,
             float localY,
             long eventTimeMs) {
-        return handlePointer(action, localX, localY, 0.0f, eventTimeMs, false);
+        return handlePointer(action, localX, localY, 0.0f, eventTimeMs, false)
+                != TouchFeedback.IGNORED;
     }
 
-    private boolean handlePointer(
+    enum TouchFeedback {
+        IGNORED, SILENT, CONTACT, DRAG
+    }
+
+    TouchFeedback handlePointer(
             int action,
             float localX,
             float localY,
@@ -261,7 +265,7 @@ public final class RippleInkPortEngine {
             long eventTimeMs,
             boolean inkEnabled) {
         if (surfaceWidth <= 0 || surfaceHeight <= 0 || eventTimeMs < lastEventTimeMs) {
-            return false;
+            return TouchFeedback.IGNORED;
         }
         lastEventTimeMs = eventTimeMs;
         float clampedPressure = Math.max(0.0f, Math.min(1.0f, pressure));
@@ -281,10 +285,10 @@ public final class RippleInkPortEngine {
                     depositPoint(localX, localY);
                 }
                 injectWater(localX, localY, 4.0f * currentIntensity());
-                return true;
+                return TouchFeedback.CONTACT;
             case ACTION_MOVE:
                 if (!touched) {
-                    return false;
+                    return TouchFeedback.IGNORED;
                 }
                 float oldX = previousTouchX;
                 float oldY = previousTouchY;
@@ -301,31 +305,33 @@ public final class RippleInkPortEngine {
                 if (rippleDistance > dragRippleThresholdPx()) {
                     rippleDistance = 0;
                     injectWater(localX, localY, 3.0f * currentIntensity());
+                    return TouchFeedback.DRAG;
                 }
-                return true;
+                return TouchFeedback.SILENT;
             case ACTION_UP:
                 if (!touched) {
-                    return false;
+                    return TouchFeedback.IGNORED;
                 }
                 if (inkEnabled) {
                     recordInkAction(ACTION_UP);
                 }
-                if (eventTimeMs - downTimeMs > LONG_PRESS_RIPPLE_MS) {
+                boolean longPress = eventTimeMs - downTimeMs > LONG_PRESS_RIPPLE_MS;
+                if (longPress) {
                     injectWater(localX, localY, 4.0f * currentIntensity());
                 }
                 endTouch();
-                return true;
+                return longPress ? TouchFeedback.CONTACT : TouchFeedback.SILENT;
             case ACTION_CANCEL:
                 if (!touched) {
-                    return false;
+                    return TouchFeedback.IGNORED;
                 }
                 if (inkEnabled) {
                     recordInkAction(ACTION_CANCEL);
                 }
                 endTouch();
-                return true;
+                return TouchFeedback.SILENT;
             default:
-                return false;
+                return TouchFeedback.IGNORED;
         }
     }
 
@@ -533,15 +539,17 @@ public final class RippleInkPortEngine {
     }
 
     private int dragRippleThresholdPx() {
-        int shortSide = Math.min(surfaceWidth, surfaceHeight);
-        if (shortSide <= 0) return MODERN_DRAG_RIPPLE_THRESHOLD_PX;
-        int scaled = Math.round(MODERN_DRAG_RIPPLE_THRESHOLD_PX
-                * (shortSide / (float) REFERENCE_SHORT_SIDE_PX));
-        return Math.max(MODERN_DRAG_RIPPLE_THRESHOLD_PX, scaled);
+        return RippleGestureCadence.inkThresholdPx(Math.min(surfaceWidth, surfaceHeight));
     }
 
     private float currentIntensity() {
         return (surfaceWidth > surfaceHeight ? LANDSCAPE_INTENSITY : PORTRAIT_INTENSITY) * intensityMultiplier;
+    }
+
+    void injectAffordance(float localX, float localY) {
+        if (surfaceWidth > 0 && surfaceHeight > 0 && !touched) {
+            injectWater(localX, localY, 4.0f * currentIntensity());
+        }
     }
 
     private void injectWater(float localX, float localY, float strength) {

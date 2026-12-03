@@ -28,13 +28,13 @@ Questa integrazione è collegata al picker LLE64 come `S3 Water Ripple (Early Al
 - Ogni input conserva `downTime` ed `eventTime` da `SystemClock.uptimeMillis()`; il thread GL scarta eventi temporalmente precedenti all'ultimo elaborato.
 - Sequenza normale S3 conservata:
   - down: impulso `4 * intensity`;
-  - move: distanza intera accumulata e un solo impulso `3 * intensity`; L.L.E usa intenzionalmente una cadenza moderna di `180 px` sul riferimento da `720 px`, scalata come `max(180, round(180 * shortSide / 720))`, per evitare ripple e suoni troppo ravvicinati sui display contemporanei;
+  - move: accumula la distanza intera e genera un impulso `3 * intensity` oltre la soglia `max(150, round(150 * shortSide / 720))`. Il suono della scia parte con l'onda. N2 Ink in Water usa `int(0.2 * shortSide)`, come il wrapper Samsung Indigo.
   - up tenuto `>600 ms`: impulso `4 * intensity`;
   - cancel: chiude il gesto senza nuovo impulso.
 - Coordinate conservate come nell'originale: conversione screen→mesh con ratio portrait `30/46`, landscape `45/25`, chiamata native con asse scambiato `ripple(glY, glX, ...)`.
 - Multi-touch `>1` viene soppresso; al ritorno a un dito l'origine incrementale viene riallineata senza un nuovo down/ripple.
 - `ACTION_UP` usa direttamente le coordinate terminali senza un MOVE sintetico precedente.
-- I suoni originali down/up seguono timing Samsung, toggle/orari LLE e setting lockscreen di sistema; l'affordance resta silenzioso.
+- I suoni originali down/up sono riprodotti a velocità `1.0`, secondo toggle, orari L.L.E e impostazione lockscreen di sistema. Lo hint è silenzioso. Ogni nuovo suono di scia in S3 e N2 attenua lo stream precedente in cinque passi distanziati di 10 ms sul thread principale, senza ritardare il gesto.
 - Nessun `onTouch()` ink viene chiamato nella modalità normale, coerente col caller Samsung.
 
 ### Simulazione e frame order
@@ -44,6 +44,7 @@ Questa integrazione è collegata al picker LLE64 come `S3 Water Ripple (Early Al
 - Intensità portrait/landscape `0.5/0.35`.
 - Ottica normale: refractive `0.93`, reflection `0.13`, alpha `1/1`, fresnel/specular/exponent `0.1/0.5/20`.
 - Primo frame senza `move()`, poi draw→move come nello smali originale; la fisica resta a 60 Hz anche su pannelli 120/144 Hz.
+- N2 Indigo usa il preset di pigmento preparato nel tick precedente, con le coordinate del tocco aggiornate. Il solver di velocità usa il segmento salvato con quel preset. Questo riproduce la sequenza osservata sul Note 4 BOB4 durante tap e trascinamento.
 - Bounds letterali S3: portrait `3,21,101,83`, landscape `21,3,83,101`.
 - Packing `gpuHeights` trasposto e triplette dei tre vicini copiati nell'ordine Samsung.
 - Passaggio a `RENDERMODE_WHEN_DIRTY` solo quando `move()` segnala vuoto e non c'è touch; un nuovo input riattiva il render continuo.

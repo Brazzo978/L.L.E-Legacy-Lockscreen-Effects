@@ -91,6 +91,7 @@ public final class LgSodaEffectView extends View
     private boolean destroyed;
     private boolean firstFrameDrawn;
     private boolean gestureActive;
+    private boolean hintGestureActive;
     private int stage = STAGE_IDLE;
     private long sceneStartedAt;
     private long terminalStartedAt;
@@ -102,6 +103,16 @@ public final class LgSodaEffectView extends View
     private float revealRadius;
     private float terminalStartRadius;
     private ReadinessListener readinessListener;
+    private float affordanceX;
+    private float affordanceY;
+    private final Runnable affordanceStart = new Runnable() {
+        @Override public void run() {
+            if (destroyed || !hasBackgroundSourceBitmap() || gestureActive
+                    || !OverlayPrefs.unlockHintAllowedNow(getContext())) return;
+            beginGestureInternal(affordanceX, affordanceY, true);
+            postDelayed(affordanceRelease, AFFORDANCE_HOLD_MS);
+        }
+    };
     private final Runnable affordanceRelease = new Runnable() {
         @Override public void run() {
             if (!destroyed && stage == STAGE_ACTIVE) finishGesture(false);
@@ -142,7 +153,13 @@ public final class LgSodaEffectView extends View
     }
 
     @Override public void beginGesture(float x, float y) {
+        beginGestureInternal(x, y, false);
+    }
+
+    private void beginGestureInternal(float x, float y, boolean hint) {
         if (destroyed || !hasBackgroundSourceBitmap()) return;
+        hintGestureActive = hint;
+        removeCallbacks(affordanceStart);
         removeCallbacks(affordanceRelease);
         gestureActive = true;
         stage = STAGE_ACTIVE;
@@ -184,6 +201,7 @@ public final class LgSodaEffectView extends View
         terminalStartedAt = SystemClock.uptimeMillis();
         stage = completed ? STAGE_COMPLETE : STAGE_CANCEL;
         if (completed) playSound(unlockSound);
+        hintGestureActive = false;
         postInvalidateOnAnimation();
     }
 
@@ -193,8 +211,10 @@ public final class LgSodaEffectView extends View
     }
 
     @Override public void resetEffect() {
+        removeCallbacks(affordanceStart);
         removeCallbacks(affordanceRelease);
         gestureActive = false;
+        hintGestureActive = false;
         stage = STAGE_IDLE;
         sceneStartedAt = 0L;
         terminalStartedAt = 0L;
@@ -213,15 +233,12 @@ public final class LgSodaEffectView extends View
 
     @Override public void showUnlockAffordance(Rect rect, long delayMs) {
         if (destroyed || !hasBackgroundSourceBitmap()) return;
-        final Rect safe = rect != null && rect.width() > 0 && rect.height() > 0
+        Rect safe = rect != null && !rect.isEmpty()
                 ? rect : new Rect(0, 0, Math.max(1, getWidth()), Math.max(1, getHeight()));
-        postDelayed(new Runnable() {
-            @Override public void run() {
-                if (destroyed) return;
-                beginGesture(safe.exactCenterX(), safe.exactCenterY());
-                postDelayed(affordanceRelease, AFFORDANCE_HOLD_MS);
-            }
-        }, Math.max(0L, delayMs));
+        affordanceX = safe.exactCenterX();
+        affordanceY = safe.exactCenterY();
+        removeCallbacks(affordanceStart);
+        postDelayed(affordanceStart, Math.max(0L, delayMs));
     }
 
     @Override public boolean hasBackgroundSourceBitmap() {
@@ -275,6 +292,7 @@ public final class LgSodaEffectView extends View
 
     @Override public void destroy() {
         if (destroyed) return;
+        removeCallbacks(affordanceStart);
         removeCallbacks(affordanceRelease);
         destroyed = true;
         particles.clear();
@@ -706,12 +724,16 @@ public final class LgSodaEffectView extends View
     }
 
     private void playSound(int soundId) {
-        if (soundId == 0 || destroyed
-                || !OverlayPrefs.unlockEffectSoundAllowedNow(getContext())) return;
+        if (soundId == 0 || destroyed) return;
+        boolean hint = hintGestureActive;
+        if (hint ? !OverlayPrefs.unlockHintSoundAllowedNow(getContext())
+                : !OverlayPrefs.unlockEffectSoundAllowedNow(getContext())) return;
         synchronized (soundLock) {
             if (destroyed) return;
             if (!loadedSoundIds.contains(soundId)) {
-                pendingSoundIds.add(soundId);
+                // An automatic cue is tied to the animation and can outlive its timer
+                // or lockscreen session if replayed after the sample loads.
+                if (!hint) pendingSoundIds.add(soundId);
                 return;
             }
             soundPool.play(soundId, 1f, 1f, 1, 0, 1f);

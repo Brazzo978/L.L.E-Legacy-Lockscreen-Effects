@@ -11,7 +11,7 @@ import android.graphics.Bitmap;
 final class S3RippleLifecycleNative {
     static final int TEXTURE_BACKGROUND = 0;
     static final int TEXTURE_WATER = 1;
-    static final int BRIDGE_VERSION = 3;
+    static final int BRIDGE_VERSION = 4;
     private static final boolean LIBRARY_LOADED;
 
     static {
@@ -43,8 +43,8 @@ final class S3RippleLifecycleNative {
 
     static native int nativeBridgeVersion();
 
-    /** Initializes a zeroed GLES state. A GLES2 context must be current. */
-    static native boolean nativeInitGpu();
+    /** Initializes GLES state and uploads the fixed mesh. The GLES2 context must be current. */
+    static native boolean nativeInitGpu(float[] vertices, short[] indices);
 
     /** Drops names from a lost context without issuing GL deletes. */
     static native void nativeAbandonGpu();
@@ -78,9 +78,7 @@ final class S3RippleLifecycleNative {
     /** Renders the local premultiplied normal-mode overlay, not Samsung's opaque framebuffer. */
     static native boolean nativeRender(
             boolean withInk,
-            float[] vertices,
             float[] heights,
-            short[] indices,
             float[] mvp,
             int viewportWidth,
             int viewportHeight,

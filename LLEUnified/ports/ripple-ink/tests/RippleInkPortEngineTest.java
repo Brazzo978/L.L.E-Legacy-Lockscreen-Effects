@@ -9,6 +9,8 @@ public final class RippleInkPortEngineTest {
         verifyVanillaWaterAdapterFailClosedContract();
         verifyVanillaWaterAdapterContract();
         verifyRecoveredMeshShape();
+        verifyAffordanceInjectsOnlyWater();
+        verifySoundFollowsWaterImpulses();
         verifyOrdinaryFingerUsesInkPath();
         verifyDensityAgesLocallyWhileNewInkStaysBright();
         verifyOrientationDensityShape();
@@ -105,6 +107,67 @@ public final class RippleInkPortEngineTest {
                 adaptive.velocityValuesForTest());
         requireRawEqual("adapter q=1 height", fixed.heightValuesForTest(),
                 adaptive.heightValuesForTest());
+    }
+
+    private static void verifyAffordanceInjectsOnlyWater() {
+        RippleInkPortEngine hint = new RippleInkPortEngine();
+        hint.injectAffordance(250, 400);
+        require("no hint before surface configuration", !hint.isWaterActive());
+        hint.configureSurface(720, 1280);
+        hint.injectAffordance(250, 400);
+        require("hint produces water", hint.isWaterActive());
+        require("hint creates no gesture or ink",
+                !hint.isTouched() && hint.getInkPathEventCount() == 0 && hint.densitySum() == 0.0f);
+
+        RippleInkPortEngine contact = new RippleInkPortEngine();
+        contact.configureSurface(720, 1280);
+        contact.handleWaterOnly(RippleInkPortEngine.ACTION_DOWN, 250, 400, 1000);
+        // An affordance dispatched after a real DOWN must not reinforce that gesture.
+        contact.injectAffordance(400, 800);
+        long start = 1_000_000_000L;
+        hint.advanceRendererFrame(start);
+        contact.advanceRendererFrame(start);
+        hint.advanceRendererFrame(start + 16_666_667L);
+        contact.advanceRendererFrame(start + 16_666_667L);
+        float maxHeight = 0.0f;
+        for (float height : hint.gpuHeights()) {
+            maxHeight = Math.max(maxHeight, Math.abs(height));
+        }
+        require("hint renders a displaced mesh", maxHeight > 0.0f);
+        requireRawEqual("hint renders one water impulse at the supplied position",
+                contact.gpuHeights(), hint.gpuHeights());
+    }
+
+    private static void verifySoundFollowsWaterImpulses() {
+        RippleInkPortEngine engine = new RippleInkPortEngine();
+        engine.configureSurface(1440, 3088);
+        require("contact emits its sound", engine.handlePointer(
+                RippleInkPortEngine.ACTION_DOWN, 250, 400, 1.0f, 1000, true)
+                == RippleInkPortEngine.TouchFeedback.CONTACT);
+        require("exactly twenty percent is below the strict drag boundary", engine.handlePointer(
+                RippleInkPortEngine.ACTION_MOVE, 538, 400, 1.0f, 1100, true)
+                == RippleInkPortEngine.TouchFeedback.SILENT);
+        require("crossing the boundary emits one drag sound", engine.handlePointer(
+                RippleInkPortEngine.ACTION_MOVE, 539, 400, 1.0f, 1150, true)
+                == RippleInkPortEngine.TouchFeedback.DRAG);
+        require("distance restarts after the drag sound", engine.handlePointer(
+                RippleInkPortEngine.ACTION_MOVE, 550, 400, 1.0f, 1180, true)
+                == RippleInkPortEngine.TouchFeedback.SILENT);
+        require("a short release is silent, including when its position jumps", engine.handlePointer(
+                RippleInkPortEngine.ACTION_UP, 950, 400, 1.0f, 1600, true)
+                == RippleInkPortEngine.TouchFeedback.SILENT);
+        require("a move without a new contact is ignored", engine.handlePointer(
+                RippleInkPortEngine.ACTION_MOVE, 1000, 400, 1.0f, 1650, true)
+                == RippleInkPortEngine.TouchFeedback.IGNORED);
+
+        engine.reset();
+        require("water-only contact uses the same sound", engine.handlePointer(
+                RippleInkPortEngine.ACTION_DOWN, 250, 400, 0.0f, 2000, false)
+                == RippleInkPortEngine.TouchFeedback.CONTACT);
+        require("a long release emits the contact sound", engine.handlePointer(
+                RippleInkPortEngine.ACTION_UP, 250, 400, 0.0f, 2601, false)
+                == RippleInkPortEngine.TouchFeedback.CONTACT);
+        require("water-only sound generates no ink event", engine.getInkPathEventCount() == 0);
     }
 
     private static void verifyExactEightPalettes() {

@@ -11,6 +11,7 @@ if (Test-Path -LiteralPath $classes) {
 New-Item -ItemType Directory -Path $classes | Out-Null
 
 javac -d $classes `
+    (Join-Path $repoRoot "LLEUnified\src\com\codex\lle\RippleGestureCadence.java") `
     (Join-Path $repoRoot "LLEUnified\src\com\codex\lle\RippleInkVanillaWaterAdapter.java") `
     (Join-Path $repoRoot "LLEUnified\src\com\codex\lle\RippleInkPortEngine.java") `
     (Join-Path $repoRoot "LLEUnified\src\com\codex\lle\N3RippleInkWorkerNative.java") `

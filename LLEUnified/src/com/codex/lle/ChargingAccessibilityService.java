@@ -952,6 +952,7 @@ public class ChargingAccessibilityService extends AccessibilityService
                     captureTesterPreLockFrame();
                 }
                 cancelUnlockAffordanceDispatch(false, "screen_off");
+                cancelBufferedReadinessGesture("screen_off", false);
                 clearGlobalActionsSuppression("screen_off", false);
                 clearActiveRuntimeBlock("screen_off");
                 playLockSoundForScreenOff();
@@ -987,6 +988,7 @@ public class ChargingAccessibilityService extends AccessibilityService
                 clearLockCycleSafetyBypass("user_present");
                 screenOffTransitionPending = false;
                 cancelUnlockAffordanceDispatch(false, "user_present");
+                cancelBufferedReadinessGesture("user_present", false);
                 clearGlobalActionsSuppression("user_present", false);
                 clearActiveRuntimeBlock("user_present");
                 handler.removeCallbacks(timeWindowRefreshRunnable);
@@ -1178,6 +1180,11 @@ public class ChargingAccessibilityService extends AccessibilityService
         public void run() {
             unlockAffordanceDispatchQueued = false;
             if (!unlockAffordancePending || unlockAffordanceShownThisWake) {
+                return;
+            }
+            if (!OverlayPrefs.unlockHintAllowedNow(ChargingAccessibilityService.this)) {
+                unlockAffordancePending = false;
+                unlockAffordanceShownThisWake = true;
                 return;
             }
             if (suppressUnlockAffordanceForActiveDoodle("dispatch")) {
@@ -2384,9 +2391,18 @@ public class ChargingAccessibilityService extends AccessibilityService
 
     @Override
     public void onSharedPreferenceChanged(SharedPreferences sharedPreferences, String key) {
-        if (AppAppearance.PREF_MODE.equals(key)) {
+        if (AppAppearance.PREF_MODE.equals(key) || OverlayPrefs.SEASONAL_APP_THEME.equals(key)) {
             // App appearance cannot change a live lockscreen renderer or its handoff.
             return;
+        }
+        if ((OverlayPrefs.UNLOCK_HINT_ENABLED.equals(key)
+                || OverlayPrefs.UNLOCK_HINT_TIME_ENABLED.equals(key)
+                || OverlayPrefs.UNLOCK_HINT_TIME_START.equals(key)
+                || OverlayPrefs.UNLOCK_HINT_TIME_END.equals(key))
+                && !OverlayPrefs.unlockHintAllowedNow(this)) {
+            cancelUnlockAffordanceDispatch(false, "hints_disabled");
+            unlockAffordancePending = false;
+            unlockAffordanceShownThisWake = true;
         }
         if (suppressUnlockEffectPreferenceCallback
                 && OverlayPrefs.UNLOCK_EFFECT.equals(key)) {
@@ -5358,6 +5374,12 @@ public class ChargingAccessibilityService extends AccessibilityService
 
     private void showPendingUnlockAffordance(String reason) {
         if (!unlockAffordancePending || unlockAffordanceDispatchQueued) {
+            return;
+        }
+        if (!OverlayPrefs.unlockHintAllowedNow(this)) {
+            unlockAffordancePending = false;
+            unlockAffordanceShownThisWake = true;
+            Log.i(TAG, "unlock affordance disabled by preference reason=" + reason);
             return;
         }
         if (unlockAffordanceShownThisWake) {
@@ -9048,6 +9070,9 @@ public class ChargingAccessibilityService extends AccessibilityService
             evaluateVisibility("gesture_blocked_surface");
             return false;
         }
+        // Readiness refresh can replay buffered input synchronously. Only the new DOWN
+        // may own the gesture once the renderer is ready.
+        cancelBufferedReadinessGesture("superseded_down", false);
         // A visible native affordance owns the same physics scene as the real gesture.
         // Re-parking an already attached renderer here sends clear + screen-off and can
         // race the following ACTION_DOWN on the GL thread, leaving only the touch sound.
@@ -9121,9 +9146,8 @@ public class ChargingAccessibilityService extends AccessibilityService
         return displayState == Display.STATE_UNKNOWN || displayState == Display.STATE_ON;
     }
 
-        private boolean bufferUnlockEffectGestureDown(float screenX, float screenY, int effect,
+    private boolean bufferUnlockEffectGestureDown(float screenX, float screenY, int effect,
             float pressure, int toolType) {
-        cancelBufferedReadinessGesture("superseded_down", false);
         bufferedReadinessGestureActive = true;
         readinessFallbackGestureActive = false;
         bufferedReadinessEffect = effect;
@@ -9403,14 +9427,12 @@ public class ChargingAccessibilityService extends AccessibilityService
             return;
         }
         boolean unlockTriggered = distance >= dp(UNLOCK_TRIGGER_DISTANCE_DP);
-        if (unlockEffectRenderer instanceof RippleInkPortEffectView
-                && OverlayPrefs.sPenRippleInkEnabled(this)) {
+        if (unlockEffectRenderer instanceof RippleInkPortEffectView) {
             RippleInkPortEffectView rippleInk = (RippleInkPortEffectView) unlockEffectRenderer;
-            if (isPressureStylus(toolType)) {
-                rippleInk.finishStylusGesture(unlockTriggered);
-            } else {
-                rippleInk.finishWaterOnlyGesture(unlockTriggered);
-            }
+            boolean stylusOnly = OverlayPrefs.sPenRippleInkEnabled(this);
+            boolean inkEnabled = !stylusOnly || isPressureStylus(toolType);
+            float touchPressure = stylusOnly ? (inkEnabled ? pressure : 0.0f) : 1.0f;
+            rippleInk.finishGestureAt(screenX, screenY, touchPressure, inkEnabled);
         } else if (unlockEffectRenderer instanceof S3Arm64RippleEffectView) {
             ((S3Arm64RippleEffectView) unlockEffectRenderer).finishGestureAt(
                     screenX, screenY, unlockTriggered);

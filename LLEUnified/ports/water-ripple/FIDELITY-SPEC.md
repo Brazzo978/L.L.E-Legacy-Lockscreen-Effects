@@ -393,15 +393,15 @@ rippleDistance += int(sqrt(dx*dx + dy*dy))
 previousTouch = currentTouch
 ```
 
-La soglia stock è **strettamente** `>150 px`. Nel port ARM64 viene conservata
-la densità relativa dello SM-G900F da 1080 px:
+La soglia stock sul Galaxy S3 è **strettamente** `>150 px`. Il port ARM64
+proporziona quel valore al lato corto di riferimento di 720 px:
 
 ```text
-runtimeThreshold = max(150, round(150 * shortSide / 1080))
+runtimeThreshold = max(150, round(150 * shortSide / 720))
 ```
 
-Quindi resta 150 px sui display con lato corto fino a 1080 px e diventa 200 px
-sull'S23 a 1440 px. Quando viene superata:
+La soglia è 150 px a 720 px, 225 px a 1080 px e 300 px a 1440 px. Quando
+viene superata:
 
 ```text
 rippleDistance = 0
@@ -497,7 +497,7 @@ Il caricamento SoundPool è asincrono. L'host ARM64 aspetta ora il callback
 DOWN/UP e lo riproduce appena il sample è pronto. Il pool e gli eventi pendenti
 vengono rilasciati in `destroy()`.
 
-Dettaglio originale non replicato: `playDragSound()` sottrae 1 allo stream ID restituito, costruisce un oggetto `Thread` ma chiama `run()` sincronicamente, quindi tenta un fade in 5 step da 10 ms (`1.0→0.8→0.6→0.4→0.2→0`) bloccando il thread UI per circa 50 ms e probabilmente agendo sullo stream sbagliato. LLE conserva asset, istante e volume iniziale ma usa un one-shot SoundPool stabile. È una divergenza audio/lifecycle intenzionale, non una differenza della fisica.
+Nello S3, `playDragSound()` prova ad attenuare il precedente stream usando l'ID del nuovo stream meno uno. Esegue cinque passi da 10 ms (`1.0→0.8→0.6→0.4→0.2→0`) con attese sincrone. L.L.E conserva l'ID effettivo dell'ultimo stream avviato e programma la stessa progressione del volume con un handler. Il nuovo campione parte a volume unitario.
 
 Asset originali:
 
@@ -1017,7 +1017,7 @@ borderNonzero=0 rgbOverAlpha=0 maxAlpha=255
 ### Differenze host/sicurezza note
 
 1. tutti gli input e il solver sono serializzati sul GL thread, mentre l'originale modificava `velocity` dal thread UI in concorrenza col draw;
-2. non viene replicato il fade drag SoundPool buggato/bloccante descritto nella sezione audio;
+2. il fade del precedente stream SoundPool è asincrono e usa il suo ID effettivo.
 3. l'originale può rifiutare un touch arrivato quando `drawCount==0`; LLE accoda il touch appena mesh/lifecycle sono ready per non perdere il primo contatto durante il wake;
 4. DVFS Samsung, SContext, hover/S Pen e hidden settings non vengono usati;
 5. cleanup/context loss sono bounded e idempotenti invece di replicare delay, leak e race originali.

@@ -15,9 +15,45 @@ final class SeasonCalendar {
     private SeasonCalendar() {
     }
 
+    enum AppTheme {
+        AUTOMATIC("automatic", "Automatic"),
+        CHRISTMAS("christmas", "Christmas"),
+        OFF("off", "Off");
+
+        final String value;
+        final String label;
+
+        AppTheme(String value, String label) {
+            this.value = value;
+            this.label = label;
+        }
+
+        static AppTheme fromPreference(String value) {
+            for (AppTheme theme : values()) {
+                if (theme.value.equals(value)) {
+                    return theme;
+                }
+            }
+            return AUTOMATIC;
+        }
+
+        boolean christmasActive(boolean easterEggUnlocked, Calendar today) {
+            if (easterEggUnlocked && this != AUTOMATIC) {
+                return this == CHRISTMAS;
+            }
+            return winterBackdropActive(today);
+        }
+    }
+
     static int normalize(int profile) {
         return profile == CHINA_TRADITIONAL_APPROXIMATE
                 ? profile : EUROPE_AMERICA;
+    }
+
+    static boolean winterBackdropActive(Calendar today) {
+        int month = today.get(Calendar.MONTH);
+        return month == Calendar.DECEMBER
+                || (month == Calendar.JANUARY && today.get(Calendar.DAY_OF_MONTH) <= 8);
     }
 
     static int resolve(int selectedSeason, int profile, Calendar today) {

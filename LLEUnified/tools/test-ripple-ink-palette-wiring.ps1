@@ -34,7 +34,7 @@ if ($availability.Contains('RIPPLE_INK_TESTER_PACKAGE') -or
 Require-Source $control 'if (EffectAvailability.isAvailable(this, OverlayPrefs.EFFECT_RIPPLE_INK)) {' 'production picker availability gate'
 Require-Source $control '"N3 Ripple Ink"' 'Note 3 picker title'
 Require-Source $prefs 'return "N3 Ripple Ink";' 'Note 3 persisted effect label'
-$lensIndex = $control.IndexOf('"S4 Lens Flare"')
+$lensIndex = $control.IndexOf('effects.addView(lensFlareEffectOption(current));')
 $rippleIndex = $control.IndexOf('effects.addView(rippleInkEffectOption(current));')
 $watercolorIndex = $control.IndexOf('"N3 Watercolor"')
 if ($lensIndex -lt 0 -or $rippleIndex -le $lensIndex -or $watercolorIndex -le $rippleIndex) {
@@ -65,7 +65,9 @@ if ($hfrSectionStart -lt 0 -or $hfrSectionEnd -lt 0) {
 if (-not $prefs.Substring($hfrSectionStart, $hfrSectionEnd - $hfrSectionStart).Contains('EFFECT_RIPPLE_INK')) {
     throw 'Ripple Ink must opt into its production native-refresh/HFR support.'
 }
-Require-Source $control 'supportsPerEffectHighFrameRate(value) && hasInternalHighRefreshDisplay()' 'normal per-effect HFR UI gate'
+if ($control -notmatch 'supportsPerEffectHighFrameRate\(value\)\s*&&\s*hasInternalHighRefreshDisplay\(\)') {
+    throw 'Missing normal per-effect HFR UI gate.'
+}
 if ($control.Contains('value == OverlayPrefs.EFFECT_RIPPLE_INK || hasInternalHighRefreshDisplay()')) {
     throw 'Ripple Ink must use, not bypass, the normal per-effect HFR UI gate.'
 }

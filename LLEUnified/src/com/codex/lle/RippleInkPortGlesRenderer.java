@@ -214,11 +214,8 @@ final class RippleInkPortGlesRenderer
     }
 
     /** GL-thread water/ripple command. Ink was already published to its independent mailbox. */
-    void handleFinger(int action, float x, float y, float pressure, long eventTimeMs) {
-        handleFinger(action, x, y, pressure, eventTimeMs, true);
-    }
-
-    void handleFinger(int action, float x, float y, float pressure, long eventTimeMs,
+    RippleInkPortEngine.TouchFeedback handleFinger(
+            int action, float x, float y, float pressure, long eventTimeMs,
             boolean inkEnabled) {
         // The view has already switched to continuous mode for this queued event. Rearm the
         // one-shot idle signal even if Engine rejects a stale event, so the next quiet frame can
@@ -230,11 +227,16 @@ final class RippleInkPortGlesRenderer
         int stockX = (int) x;
         int stockY = (int) y;
         float stockPressure = Math.max(0.0f, Math.min(1.0f, pressure));
-        if (inkEnabled) {
-            engine.handleFinger(action, stockX, stockY, stockPressure, eventTimeMs);
-        } else {
-            engine.handleWaterOnly(action, stockX, stockY, eventTimeMs);
+        return engine.handlePointer(action, stockX, stockY,
+                inkEnabled ? stockPressure : 0.0f, eventTimeMs, inkEnabled);
+    }
+
+    void injectAffordance(float x, float y) {
+        idleSignal.onActivity();
+        if (!engine.isWaterActive() && !fluidPipeline.hasVisibleTail()) {
+            engine.resetFrameClock();
         }
+        engine.injectAffordance(x, y);
     }
 
     void reset() {

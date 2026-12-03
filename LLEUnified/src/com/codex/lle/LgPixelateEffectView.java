@@ -411,11 +411,14 @@ public final class LgPixelateEffectView extends FrameLayout
         private int secondarySerial;
         private int uploadedSecondarySerial = -1;
         private boolean destroyed;
+        private boolean failed;
         private boolean paused;
         private boolean hfr;
         private float speed = 1f;
         private int revealProgram;
         private int meshProgram;
+        private ProgramLocations revealLocations;
+        private ProgramLocations meshLocations;
         private int primaryTexture;
         private int secondaryTexture;
         private int width;
@@ -551,11 +554,13 @@ public final class LgPixelateEffectView extends FrameLayout
         }
 
         @Override public void onSurfaceCreated(GL10 ignored, EGLConfig config) {
-            if (destroyed) return;
+            if (destroyed || failed) return;
             try {
                 releaseGl();
                 revealProgram = program(REVEAL_VERTEX, REVEAL_FRAGMENT);
                 meshProgram = program(MESH_VERTEX, MESH_FRAGMENT);
+                revealLocations = new ProgramLocations(revealProgram, false);
+                meshLocations = new ProgramLocations(meshProgram, true);
                 GLES20.glDisable(GLES20.GL_DEPTH_TEST);
                 GLES20.glDisable(GLES20.GL_CULL_FACE);
                 GLES20.glEnable(GLES20.GL_BLEND);
@@ -580,17 +585,21 @@ public final class LgPixelateEffectView extends FrameLayout
         }
 
         @Override public void onSurfaceChanged(GL10 ignored, int newWidth, int newHeight) {
-            if (destroyed || newWidth <= 0 || newHeight <= 0) return;
-            width = newWidth;
-            height = newHeight;
-            GLES20.glViewport(0, 0, width, height);
-            rebuildMesh();
-            uploadIfNeeded();
-            ready();
+            if (destroyed || failed || newWidth <= 0 || newHeight <= 0) return;
+            try {
+                width = newWidth;
+                height = newHeight;
+                GLES20.glViewport(0, 0, width, height);
+                rebuildMesh();
+                uploadIfNeeded();
+                ready();
+            } catch (Throwable error) {
+                fail(error, "surface resize failed");
+            }
         }
 
         @Override public void onDrawFrame(GL10 ignored) {
-            if (destroyed || revealProgram == 0 || meshProgram == 0
+            if (destroyed || failed || revealProgram == 0 || meshProgram == 0
                     || width <= 0 || height <= 0) {
                 return;
             }
@@ -647,7 +656,10 @@ public final class LgPixelateEffectView extends FrameLayout
                     if (primaryRaw && primaryRawFile != null) {
                         Argb8888BitmapStore.MappedImage image =
                                 Argb8888BitmapStore.map(primaryRawFile);
-                        if (image != null) try {
+                        if (image == null) {
+                            throw new IllegalStateException("Pixelate raw background mapping failed");
+                        }
+                        try {
                             primaryTexture = rawUpload(image);
                             primaryWidth = image.width;
                             primaryHeight = image.height;
@@ -660,6 +672,10 @@ public final class LgPixelateEffectView extends FrameLayout
                         primaryWidth = primaryBitmap.getWidth();
                         primaryHeight = primaryBitmap.getHeight();
                         primaryReady = primaryTexture != 0;
+                    }
+                    if ((primaryRaw && primaryRawFile != null || primaryBitmap != null)
+                            && !primaryReady) {
+                        throw new IllegalStateException("Pixelate background texture upload failed");
                     }
                     uploadedPrimarySerial = primarySerial;
                 }
@@ -695,17 +711,17 @@ public final class LgPixelateEffectView extends FrameLayout
 
         private void drawUnderlay(LgPixelateScene.Frame frame) {
             GLES20.glUseProgram(revealProgram);
-            int position = attribute(revealProgram, "aPosition", positionBuffer, 2);
-            int effectAlpha = attribute(revealProgram, "aEffectAttrib", effectBuffer, 1);
+            int position = attribute(revealLocations.position, positionBuffer, 2);
+            int effectAlpha = attribute(revealLocations.effectAlpha, effectBuffer, 1);
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, secondaryTexture);
-            GLES20.glUniform1i(GLES20.glGetUniformLocation(revealProgram, "uMap"), 0);
-            GLES20.glUniform2f(GLES20.glGetUniformLocation(revealProgram, "uSurface"),
+            GLES20.glUniform1i(revealLocations.map, 0);
+            GLES20.glUniform2f(revealLocations.surface,
                     width, height);
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(revealProgram, "uMeshScale"),
+            GLES20.glUniform1f(revealLocations.meshScale,
                     1f);
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(revealProgram, "uForceFull"), 1f);
-            setCropUniforms(revealProgram, secondaryWidth, secondaryHeight);
+            GLES20.glUniform1f(revealLocations.forceFull, 1f);
+            setCropUniforms(revealLocations, secondaryWidth, secondaryHeight);
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, mesh.vertexCount);
             GLES20.glDisableVertexAttribArray(position);
             GLES20.glDisableVertexAttribArray(effectAlpha);
@@ -713,22 +729,22 @@ public final class LgPixelateEffectView extends FrameLayout
 
         private void drawPrimary(LgPixelateScene.Frame frame) {
             GLES20.glUseProgram(meshProgram);
-            int position = attribute(meshProgram, "aPosition", positionBuffer, 2);
-            int uv = attribute(meshProgram, "aTexCoord", textureBuffer, 2);
-            int mosaicUv = attribute(meshProgram, "aTexCoord2", mosaicBuffer, 2);
-            int userAlpha = attribute(meshProgram, "aUserAttrib", alphaBuffer, 1);
+            int position = attribute(meshLocations.position, positionBuffer, 2);
+            int uv = attribute(meshLocations.texture, textureBuffer, 2);
+            int mosaicUv = attribute(meshLocations.mosaic, mosaicBuffer, 2);
+            int userAlpha = attribute(meshLocations.userAlpha, alphaBuffer, 1);
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, primaryTexture);
-            GLES20.glUniform1i(GLES20.glGetUniformLocation(meshProgram, "uMap"), 0);
-            GLES20.glUniform2f(GLES20.glGetUniformLocation(meshProgram, "uSurface"),
+            GLES20.glUniform1i(meshLocations.map, 0);
+            GLES20.glUniform2f(meshLocations.surface,
                     width, height);
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(meshProgram, "uMeshScale"),
+            GLES20.glUniform1f(meshLocations.meshScale,
                     frame.meshScale);
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(meshProgram, "uTouch"),
+            GLES20.glUniform1f(meshLocations.touch,
                     frame.mosaicEnabled ? 1f : 0f);
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(meshProgram, "uAlpha"),
+            GLES20.glUniform1f(meshLocations.alpha,
                     frame.primaryAlpha);
-            setCropUniforms(meshProgram, primaryWidth, primaryHeight);
+            setCropUniforms(meshLocations, primaryWidth, primaryHeight);
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, mesh.vertexCount);
             GLES20.glDisableVertexAttribArray(position);
             GLES20.glDisableVertexAttribArray(uv);
@@ -736,20 +752,52 @@ public final class LgPixelateEffectView extends FrameLayout
             GLES20.glDisableVertexAttribArray(userAlpha);
         }
 
-        private static int attribute(int program, String name, FloatBuffer values, int size) {
-            int location = GLES20.glGetAttribLocation(program, name);
+        private static int attribute(int location, FloatBuffer values, int size) {
             values.position(0);
             GLES20.glEnableVertexAttribArray(location);
             GLES20.glVertexAttribPointer(location, size, GLES20.GL_FLOAT, false, 0, values);
             return location;
         }
 
-        private void setCropUniforms(int program, int mapWidth, int mapHeight) {
+        private void setCropUniforms(ProgramLocations locations, int mapWidth, int mapHeight) {
             float[] crop = centerCropTransform(mapWidth, mapHeight, width, height);
-            GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "uCropScale"),
+            GLES20.glUniform2f(locations.cropScale,
                     crop[0], crop[1]);
-            GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "uCropOffset"),
+            GLES20.glUniform2f(locations.cropOffset,
                     crop[2], crop[3]);
+        }
+
+        // Program locations are only valid for the EGL context that linked them.
+        private static final class ProgramLocations {
+            final int position;
+            final int effectAlpha;
+            final int texture;
+            final int mosaic;
+            final int userAlpha;
+            final int map;
+            final int surface;
+            final int meshScale;
+            final int cropScale;
+            final int cropOffset;
+            final int forceFull;
+            final int touch;
+            final int alpha;
+
+            ProgramLocations(int program, boolean primary) {
+                position = GLES20.glGetAttribLocation(program, "aPosition");
+                effectAlpha = primary ? -1 : GLES20.glGetAttribLocation(program, "aEffectAttrib");
+                texture = primary ? GLES20.glGetAttribLocation(program, "aTexCoord") : -1;
+                mosaic = primary ? GLES20.glGetAttribLocation(program, "aTexCoord2") : -1;
+                userAlpha = primary ? GLES20.glGetAttribLocation(program, "aUserAttrib") : -1;
+                map = GLES20.glGetUniformLocation(program, "uMap");
+                surface = GLES20.glGetUniformLocation(program, "uSurface");
+                meshScale = GLES20.glGetUniformLocation(program, "uMeshScale");
+                cropScale = GLES20.glGetUniformLocation(program, "uCropScale");
+                cropOffset = GLES20.glGetUniformLocation(program, "uCropOffset");
+                forceFull = primary ? -1 : GLES20.glGetUniformLocation(program, "uForceFull");
+                touch = primary ? GLES20.glGetUniformLocation(program, "uTouch") : -1;
+                alpha = primary ? GLES20.glGetUniformLocation(program, "uAlpha") : -1;
+            }
         }
 
         private static int bitmapUpload(Bitmap source) {
@@ -810,6 +858,7 @@ public final class LgPixelateEffectView extends FrameLayout
         }
 
         private void fail(final Throwable error, final String detail) {
+            failed = true;
             clear();
             GLES20.glFinish();
             post(new Runnable() {

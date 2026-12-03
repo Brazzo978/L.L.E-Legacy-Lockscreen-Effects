@@ -20,15 +20,55 @@ typedef struct LleRippleOverlayOptions {
     float opacity;
 } LleRippleOverlayOptions;
 
+typedef struct LleRippleOverlayLocations {
+    GLint position;
+    GLint heights;
+    GLint mesh_width;
+    GLint mesh_height;
+    GLint detail_width;
+    GLint detail_height;
+    GLint refraction;
+    GLint mvp;
+    GLint alpha_ratio;
+    GLint fresnel;
+    GLint specular;
+    GLint exponent;
+    GLint viewport_height;
+    GLint mask_low;
+    GLint mask_high;
+    GLint opacity;
+    GLint background;
+    GLint water;
+    GLint ink_scale;
+    GLint ink_color;
+    GLint ink_intensity;
+    GLint density;
+} LleRippleOverlayLocations;
+
 typedef struct LleRippleOverlay {
     GLuint normal_program;
     GLuint ink_program;
+    LleRippleOverlayLocations normal_locations;
+    LleRippleOverlayLocations ink_locations;
+    GLuint static_position_vbo;
+    GLuint static_index_ibo;
+    GLsizei static_vertex_float_count;
+    GLsizei static_index_count;
 } LleRippleOverlay;
 
 void lle_ripple_overlay_default_options(LleRippleOverlayOptions *options);
 
 bool lle_ripple_overlay_init(
         LleRippleOverlay *overlay,
+        char *error,
+        size_t error_size);
+/* Set once for the current context. Use NULL render positions and indices to draw it. */
+bool lle_ripple_overlay_upload_static_mesh(
+        LleRippleOverlay *overlay,
+        const float *vertices,
+        GLsizei vertex_float_count,
+        const uint16_t *indices,
+        GLsizei index_count,
         char *error,
         size_t error_size);
 void lle_ripple_overlay_destroy(LleRippleOverlay *overlay);

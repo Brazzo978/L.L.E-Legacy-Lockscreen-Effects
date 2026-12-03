@@ -288,7 +288,8 @@ public final class WatercolorArm64EffectView extends GLSurfaceView
         postDelayed(new Runnable() {
             @Override
             public void run() {
-                if (generation != affordanceGeneration || !canRenderEffect()) {
+                if (generation != affordanceGeneration || !canRenderEffect()
+                        || !OverlayPrefs.unlockHintAllowedNow(getContext())) {
                     return;
                 }
                 queueEvent(new Runnable() {

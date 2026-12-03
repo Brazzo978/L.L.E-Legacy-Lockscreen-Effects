@@ -80,6 +80,10 @@ public final class S6WaterDropletAppOwnedEffectView extends FrameLayout
             if (destroyed || pendingAffordance == null) {
                 return;
             }
+            if (!OverlayPrefs.unlockHintAllowedNow(getContext())) {
+                pendingAffordance = null;
+                return;
+            }
             Rect target = pendingAffordance;
             if (glView.affordance(target.centerX(), target.centerY())) {
                 pendingAffordance = null;

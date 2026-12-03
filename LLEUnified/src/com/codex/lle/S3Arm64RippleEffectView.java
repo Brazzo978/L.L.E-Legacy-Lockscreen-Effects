@@ -8,14 +8,10 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
-import android.media.AudioAttributes;
-import android.media.SoundPool;
 import android.opengl.GLES20;
 import android.opengl.GLSurfaceView;
 import android.opengl.Matrix;
-import android.os.Looper;
 import android.os.SystemClock;
-import android.provider.Settings;
 import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
@@ -24,7 +20,6 @@ import com.android.internal.policy.impl.keyguard.sec.JniWaterRippleRender;
 
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -46,10 +41,6 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
     private static final String TAG = "LLE64S3Ripple";
     private static final long GL_CLEANUP_TIMEOUT_MS = 350L;
     private static final long LONG_PRESS_RIPPLE_MS = 600L;
-    // Stock used 150 px on a 720 px short side. Modern high-density panels make
-    // that cadence look and sound too busy, so L.L.E deliberately uses 180/720.
-    private static final int MODERN_DRAG_RIPPLE_THRESHOLD_PX = 180;
-    private static final int STOCK_REFERENCE_SHORT_SIDE_PX = 720;
     /* The original renderer advances the solver once per frame and targets a 60 Hz display.
      * Keep that intended cadence on a monotonic clock so faster panels change presentation
      * smoothness only, never propagation speed. */
@@ -70,7 +61,7 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
     private final Object bitmapLock = new Object();
     private final Set<Bitmap> ownedBitmaps = Collections.newSetFromMap(
             new IdentityHashMap<Bitmap, Boolean>());
-    private final Object touchSoundLock = new Object();
+    private final RippleTouchAudio touchAudio;
     private final Object readinessLock = new Object();
 
     private volatile boolean destroyed;
@@ -95,11 +86,6 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
     private volatile String backgroundDebugStatus = "not_set";
     private Runnable affordanceRunnable;
     private volatile int affordanceGeneration;
-    private SoundPool touchSoundPool;
-    private int touchDownSoundId;
-    private int touchUpSoundId;
-    private final Set<Integer> loadedTouchSoundIds = new HashSet<Integer>();
-    private final Set<Integer> pendingTouchSoundIds = new HashSet<Integer>();
     private int readinessState = UnlockEffectReadiness.STATE_CONSTRUCTED;
     private String readinessDetail = "constructed";
     private UnlockEffectReadiness.ReadinessListener readinessListener;
@@ -125,9 +111,9 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
         setZOrderOnTop(true);
         getHolder().setFormat(PixelFormat.TRANSLUCENT);
         setBackgroundColor(Color.TRANSPARENT);
+        touchAudio = new RippleTouchAudio(context, TAG, 10);
         setRenderer(rippleRenderer);
         setRenderMode(RENDERMODE_WHEN_DIRTY);
-        initializeTouchSounds(context);
 
         if (!ownsNativeSlot) {
             Log.e(TAG, effectName() + " singleton already owned; this view stays inert");
@@ -257,14 +243,13 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
         if (!canAcceptCommands()) {
             return;
         }
-        activateContinuousRendering();
         queueEvent(new Runnable() {
             @Override
             public void run() {
                 rippleRenderer.resetSimulation();
+                requestRender();
             }
         });
-        requestRender();
     }
 
     @Override
@@ -290,13 +275,13 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
             @Override
             public void run() {
                 affordanceRunnable = null;
-                if (!canAcceptCommands() || generation != affordanceGeneration) {
+                if (!canAcceptCommands() || generation != affordanceGeneration
+                        || !OverlayPrefs.unlockHintAllowedNow(getContext())) {
                     return;
                 }
                 final long eventTime = SystemClock.uptimeMillis();
                 final float[] local = toLocalCoordinates(
                         target.exactCenterX(), target.exactCenterY());
-                activateContinuousRendering();
                 queueEvent(new Runnable() {
                     @Override
                     public void run() {
@@ -425,7 +410,7 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
 
         pauseRendererBounded(true);
         recycleAllOwnedBitmaps();
-        releaseTouchSounds();
+        touchAudio.release();
         externalBackground = false;
         NATIVE_OWNER.compareAndSet(this, null);
     }
@@ -531,7 +516,6 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
             final long downTimeMs,
             final long eventTimeMs) {
         final float[] local = toLocalCoordinates(screenX, screenY);
-        activateContinuousRendering();
         queueEvent(new Runnable() {
             @Override
             public void run() {
@@ -557,120 +541,9 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
         }
     }
 
-    private void initializeTouchSounds(Context context) {
-        SoundPool pool = null;
-        try {
-            pool = new SoundPool.Builder()
-                    .setMaxStreams(10)
-                    .setAudioAttributes(EffectAudio.soundPoolAttributes(getContext()))
-                    .build();
-            pool.setOnLoadCompleteListener(new SoundPool.OnLoadCompleteListener() {
-                @Override
-                public void onLoadComplete(
-                        SoundPool completedPool, int sampleId, int status) {
-                    onTouchSoundLoadComplete(completedPool, sampleId, status);
-                }
-            });
-            synchronized (touchSoundLock) {
-                touchSoundPool = pool;
-                loadedTouchSoundIds.clear();
-                pendingTouchSoundIds.clear();
-            }
-            int downId = pool.load(context, R.raw.s3_ripple_down, 1);
-            int upId = pool.load(context, R.raw.s3_ripple_up, 1);
-            synchronized (touchSoundLock) {
-                touchDownSoundId = downId;
-                touchUpSoundId = upId;
-            }
-        } catch (RuntimeException exception) {
-            if (pool != null) {
-                pool.release();
-            }
-            synchronized (touchSoundLock) {
-                touchSoundPool = null;
-                touchDownSoundId = 0;
-                touchUpSoundId = 0;
-                loadedTouchSoundIds.clear();
-                pendingTouchSoundIds.clear();
-            }
-            Log.w(TAG, "Could not initialize original Ripple touch sounds", exception);
-        }
-    }
-
-    private void onTouchSoundLoadComplete(
-            SoundPool completedPool, int sampleId, int status) {
-        synchronized (touchSoundLock) {
-            if (completedPool != touchSoundPool) {
-                return;
-            }
-            if (status != 0) {
-                pendingTouchSoundIds.remove(sampleId);
-                Log.w(TAG, "Ripple touch sound load failed id=" + sampleId
-                        + " status=" + status);
-                return;
-            }
-            loadedTouchSoundIds.add(sampleId);
-            if (pendingTouchSoundIds.remove(sampleId)
-                    && OverlayPrefs.unlockEffectSoundAllowedNow(getContext())
-                    && systemLockSoundsEnabled()) {
-                playLoadedTouchSoundLocked(completedPool, sampleId, "deferred");
-            }
-        }
-    }
-
     private void playTouchSound(boolean down) {
-        if (!OverlayPrefs.unlockEffectSoundAllowedNow(getContext())
-                || !systemLockSoundsEnabled()) {
-            return;
-        }
-        synchronized (touchSoundLock) {
-            int soundId = down ? touchDownSoundId : touchUpSoundId;
-            if (touchSoundPool == null || soundId == 0) {
-                Log.w(TAG, "Ripple touch sound unavailable source="
-                        + (down ? "down" : "up"));
-                return;
-            }
-            if (!loadedTouchSoundIds.contains(soundId)) {
-                pendingTouchSoundIds.add(soundId);
-                Log.d(TAG, "Ripple touch sound queued until load source="
-                        + (down ? "down" : "up"));
-                return;
-            }
-            playLoadedTouchSoundLocked(
-                    touchSoundPool, soundId, down ? "down" : "up");
-        }
-    }
-
-    private void playLoadedTouchSoundLocked(
-            SoundPool pool, int soundId, String source) {
-        int streamId = pool.play(soundId, 1.0f, 1.0f, 0, 0, 1.0f);
-        if (streamId == 0) {
-            Log.w(TAG, "Ripple touch sound play rejected source=" + source);
-        } else {
-            Log.d(TAG, "Ripple touch sound played source=" + source
-                    + " stream=" + streamId);
-        }
-    }
-
-    private boolean systemLockSoundsEnabled() {
-        try {
-            return EffectAudio.platformSoundSwitchAllows(getContext());
-        } catch (RuntimeException exception) {
-            return true;
-        }
-    }
-
-    private void releaseTouchSounds() {
-        synchronized (touchSoundLock) {
-            if (touchSoundPool != null) {
-                touchSoundPool.setOnLoadCompleteListener(null);
-                touchSoundPool.release();
-                touchSoundPool = null;
-            }
-            touchDownSoundId = 0;
-            touchUpSoundId = 0;
-            loadedTouchSoundIds.clear();
-            pendingTouchSoundIds.clear();
+        if (!destroyed) {
+            touchAudio.play(down);
         }
     }
 
@@ -680,6 +553,11 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
             return 0.0f;
         }
         return (localY - surfaceHeight * 0.5f) * yRatio / surfaceHeight;
+    }
+
+    static int dragRippleThresholdPx(int shortSide, boolean inkMode) {
+        return inkMode ? RippleGestureCadence.inkThresholdPx(shortSide)
+                : RippleGestureCadence.waterThresholdPx(shortSide);
     }
 
     /** Fixed legacy solver clock; rendering may still follow the display refresh rate. */
@@ -763,34 +641,6 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
             return 1.0f;
         }
         return (float) Math.min((double) MAX_SIMULATION_STEPS_PER_FRAME, stockTicks);
-    }
-
-    private void activateContinuousRendering() {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            if (canAcceptCommands()) {
-                setRenderMode(RENDERMODE_CONTINUOUSLY);
-            }
-            return;
-        }
-        post(new Runnable() {
-            @Override
-            public void run() {
-                if (canAcceptCommands()) {
-                    setRenderMode(RENDERMODE_CONTINUOUSLY);
-                }
-            }
-        });
-    }
-
-    private void requestIdleRenderMode(final int generation) {
-        post(new Runnable() {
-            @Override
-            public void run() {
-                if (canAcceptCommands() && rippleRenderer.isIdle(generation)) {
-                    setRenderMode(RENDERMODE_WHEN_DIRTY);
-                }
-            }
-        });
     }
 
     private void pauseRendererBounded(final boolean finalDestroy) {
@@ -1133,7 +983,7 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
                 gpuReady = false;
                 backgroundTextureLoaded = false;
                 waterTextureLoaded = false;
-                if (!S3RippleLifecycleNative.nativeInitGpu()) {
+                if (!S3RippleLifecycleNative.nativeInitGpu(vertices, indices)) {
                     initializationFailed = true;
                     failReadiness("GLES initialization failed");
                     logNativeError("GLES init failed");
@@ -1209,9 +1059,7 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
 
                 boolean rendered = S3RippleLifecycleNative.nativeRender(
                         inkMode,
-                        vertices,
                         gpuHeights,
-                        indices,
                         mvpMatrix,
                         surfaceWidth,
                         surfaceHeight,
@@ -1239,6 +1087,7 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
                 advanceReadiness(UnlockEffectReadiness.STATE_FIRST_FRAME_READY,
                         "first transparent frame");
 
+                final boolean wasSimulating = !simulationIdle;
                 if (usesAdaptivePhysics()) {
                     long elapsedNs = adaptiveFrameClock.advance(System.nanoTime());
                     if (drawCount > 0 && !simulationIdle && elapsedNs > 0L) {
@@ -1262,6 +1111,11 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
                 }
                 if (drawCount < 2) {
                     ++drawCount;
+                }
+                // Drawing precedes the solver step. Request a final frame even when
+                // the step just settled, so the surface presents the settled result.
+                if (wasSimulating) {
+                    requestRender();
                 }
             } catch (Throwable throwable) {
                 gpuReady = false;
@@ -1489,7 +1343,7 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
             drawCount = 0;
             simulationIdle = true;
             simulationClock.reset();
-            requestIdleRenderMode(contextGeneration);
+            adaptiveFrameClock.reset();
         }
 
         boolean isGlThread() {
@@ -1498,10 +1352,6 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
 
         boolean hasInitializationFailed() {
             return initializationFailed;
-        }
-
-        boolean isIdle(int generation) {
-            return generation == contextGeneration && simulationIdle && !glTouched;
         }
 
         void releaseCurrentContext(boolean finalDestroy) {
@@ -1578,9 +1428,6 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
             }
             simulationIdle = empty != 0 && !glTouched
                     && (!inkMode || inkFramesRemaining <= 0);
-            if (simulationIdle && drawCount >= 2) {
-                requestIdleRenderMode(contextGeneration);
-            }
         }
 
         /** Advances the Water Ripple opt-in path once per presented display frame. */
@@ -1609,9 +1456,6 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
                     stockTicks);
             fillGpuHeights();
             simulationIdle = empty != 0 && !glTouched;
-            if (simulationIdle && drawCount >= 2) {
-                requestIdleRenderMode(contextGeneration);
-            }
         }
 
         private void fillGpuHeights() {
@@ -1672,15 +1516,8 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
         }
 
         private int dragRippleThresholdPx() {
-            int shortSide = Math.min(surfaceWidth, surfaceHeight);
-            if (shortSide <= 0) {
-                return MODERN_DRAG_RIPPLE_THRESHOLD_PX;
-            }
-            int scaled = Math.round(
-                    MODERN_DRAG_RIPPLE_THRESHOLD_PX
-                            * (shortSide / (float) STOCK_REFERENCE_SHORT_SIDE_PX));
-            // Keep the same relative cadence across current phones, tablets and Fold panels.
-            return Math.max(MODERN_DRAG_RIPPLE_THRESHOLD_PX, scaled);
+            return S3Arm64RippleEffectView.dragRippleThresholdPx(
+                    Math.min(surfaceWidth, surfaceHeight), inkMode);
         }
 
         private boolean uploadActiveBackground() {
