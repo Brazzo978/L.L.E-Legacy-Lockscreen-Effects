@@ -44,6 +44,7 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.util.Log;
+import android.util.TypedValue;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.Display;
@@ -104,6 +105,7 @@ public class ControlActivity extends Activity {
     private static final String STATE_ADVANCED_PAGE = "advanced_page";
     private static final String STATE_WORKSHOP_DRAFT = "workshop_draft";
     private static final String STATE_SCROLL_Y = "main_scroll_y";
+    private static final String STATE_EXPANDED_EFFECT_SETTINGS = "expanded_effect_settings";
     private static final int REQUEST_IMPORTED_EFFECT_BACKGROUND = 4917;
     private static final int REQUEST_SETUP_WIZARD = 4918;
     private static final int REQUEST_IMPORTED_EFFECT_BACKGROUND_CROP = 4919;
@@ -249,6 +251,7 @@ public class ControlActivity extends Activity {
     private final java.util.WeakHashMap<View, Integer> revealAnimationGenerations =
             new java.util.WeakHashMap<View, Integer>();
     private final HashSet<String> expandedTimingSections = new HashSet<String>();
+    private final HashSet<String> expandedEffectSettings = new HashSet<String>();
     private final HashMap<Integer, ArrayList<Switch>> highFrameRateSwitches =
             new HashMap<Integer, ArrayList<Switch>>();
     private boolean syncingHighFrameRateSwitches;
@@ -288,6 +291,9 @@ public class ControlActivity extends Activity {
                     STATE_EFFECT_FILTER, EFFECT_FILTER_ALL));
             advancedPage = savedInstanceState.getInt(
                     STATE_ADVANCED_PAGE, ADVANCED_PAGE_INDEX);
+            ArrayList<String> expanded = savedInstanceState.getStringArrayList(
+                    STATE_EXPANDED_EFFECT_SETTINGS);
+            if (expanded != null) expandedEffectSettings.addAll(expanded);
         }
 
         FrameLayout scene = new FrameLayout(this);
@@ -381,6 +387,8 @@ public class ControlActivity extends Activity {
                 pendingLockWallpaperPreview);
         outState.putInt(STATE_EFFECT_FILTER, effectFilter);
         outState.putInt(STATE_ADVANCED_PAGE, advancedPage);
+        outState.putStringArrayList(STATE_EXPANDED_EFFECT_SETTINGS,
+                new ArrayList<String>(expandedEffectSettings));
         outState.putInt(STATE_SCROLL_Y, mainScrollView == null ? 0 : mainScrollView.getScrollY());
         Bundle workshopDraft = EffectWorkshopDialog.snapshot(this);
         if (workshopDraft != null) outState.putBundle(STATE_WORKSHOP_DRAFT, workshopDraft);
@@ -2206,6 +2214,11 @@ public class ControlActivity extends Activity {
 
     private View timeWindowControl(String label, String enabledKey,
             String startKey, String endKey) {
+        return timeWindowControl(label, enabledKey, startKey, endKey, false);
+    }
+
+    private View timeWindowControl(String label, String enabledKey,
+            String startKey, String endKey, boolean showRange) {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams panelParams = new LinearLayout.LayoutParams(
@@ -2213,31 +2226,49 @@ public class ControlActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         panelParams.setMargins(dp(8), 0, dp(8), dp(7));
         panel.setLayoutParams(panelParams);
-        panel.setBackgroundColor(Color.TRANSPARENT);
+        if (showRange) {
+            panel.setBackground(insetPanelBackground());
+        } else {
+            panel.setBackgroundColor(Color.TRANSPARENT);
+        }
 
         final LinearLayout times = new LinearLayout(this);
         times.setOrientation(LinearLayout.HORIZONTAL);
         times.setPadding(dp(8), 0, dp(8), dp(7));
-        TextView start = timeValueButton("From", startKey);
-        TextView end = timeValueButton("Until", endKey);
+        final boolean enabled = prefs.getBoolean(enabledKey, false);
+        Switch scheduleToggle = styledToggle(label, enabled);
+        Runnable updateLabel = new Runnable() {
+            @Override
+            public void run() {
+                if (showRange && scheduleToggle.isChecked()) {
+                    scheduleToggle.setText(label + "\n" + timeWindowValue(startKey)
+                            + "\u2013" + timeWindowValue(endKey));
+                } else {
+                    scheduleToggle.setText(label);
+                }
+            }
+        };
+        TextView start = timeValueButton("From", startKey, updateLabel);
+        TextView end = timeValueButton("Until", endKey, updateLabel);
         LinearLayout.LayoutParams valueParams = new LinearLayout.LayoutParams(
                 0, dp(48), 1f);
         valueParams.setMargins(dp(3), 0, dp(3), 0);
         times.addView(start, valueParams);
         times.addView(end, valueParams);
-        final boolean enabled = prefs.getBoolean(enabledKey, false);
-        Switch scheduleToggle = styledToggle(label, enabled);
+        updateLabel.run();
         scheduleToggle.setTextSize(13f);
+        scheduleToggle.setMinHeight(dp(48));
         scheduleToggle.setBackgroundColor(Color.TRANSPARENT);
         scheduleToggle.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(48)));
+                showRange ? LinearLayout.LayoutParams.WRAP_CONTENT : dp(48)));
         final String scheduleKey = enabledKey;
         scheduleToggle.setOnCheckedChangeListener(
                 new CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
                 prefs.edit().putBoolean(scheduleKey, isChecked).apply();
+                updateLabel.run();
                 setRevealState(times, isChecked, true);
             }
         });
@@ -2247,7 +2278,8 @@ public class ControlActivity extends Activity {
         return panel;
     }
 
-    private TextView timeValueButton(final String caption, final String key) {
+    private TextView timeValueButton(final String caption, final String key,
+            Runnable onTimeChanged) {
         final TextView button = new TextView(this);
         button.setTextColor(COLOR_ACCENT_DEEP);
         button.setTextSize(14f);
@@ -2270,6 +2302,7 @@ public class ControlActivity extends Activity {
                                 int value = hourOfDay * 60 + minute;
                                 prefs.edit().putInt(key, value).apply();
                                 updateTimeValueButton(button, caption, value);
+                                onTimeChanged.run();
                             }
                         }, stored / 60, stored % 60, true);
                 dialog.show();
@@ -2279,9 +2312,16 @@ public class ControlActivity extends Activity {
     }
 
     private void updateTimeValueButton(TextView button, String caption, int minute) {
+        button.setText(caption + "  " + formatTimeMinute(minute));
+    }
+
+    private String timeWindowValue(String key) {
+        return formatTimeMinute(prefs.getInt(key, OverlayPrefs.DEFAULT_TIME_START_MINUTE));
+    }
+
+    private String formatTimeMinute(int minute) {
         int value = OverlayPrefs.clampTimeMinute(minute);
-        button.setText(caption + "  " + String.format(Locale.US, "%02d:%02d",
-                value / 60, value % 60));
+        return String.format(Locale.US, "%02d:%02d", value / 60, value % 60);
     }
 
     private View chargingDoodleControls() {
@@ -2815,6 +2855,121 @@ public class ControlActivity extends Activity {
         return header;
     }
 
+    private View effectSetting(String label, String key, boolean primary, View details) {
+        LinearLayout group = verticalGroup();
+        if (primary) {
+            group.setBackground(controlRowBackground(false));
+        }
+
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout disclosure = new LinearLayout(this);
+        disclosure.setGravity(Gravity.CENTER_VERTICAL);
+        disclosure.setMinimumHeight(dp(52));
+        disclosure.setPaddingRelative(dp(8), dp(6), dp(4), dp(6));
+        TypedValue ripple = new TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
+                && ripple.resourceId != 0) {
+            disclosure.setBackgroundResource(ripple.resourceId);
+        }
+
+        TextView chevron = new TextView(this);
+        chevron.setTextColor(COLOR_ACCENT_DEEP);
+        chevron.setTextSize(15f);
+        chevron.setGravity(Gravity.CENTER);
+        chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        disclosure.addView(chevron, new LinearLayout.LayoutParams(
+                dp(20), LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        TextView title = new TextView(this);
+        title.setText(label);
+        title.setTextColor(COLOR_TEXT);
+        title.setTextSize(primary ? 16f : 15f);
+        if (primary) title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        title.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        disclosure.addView(title, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(disclosure, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Switch enabledSwitch = toggle("", key, true);
+        enabledSwitch.setContentDescription(label);
+        enabledSwitch.setBackgroundColor(Color.TRANSPARENT);
+        enabledSwitch.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        enabledSwitch.setPaddingRelative(0, 0, dp(9), 0);
+        row.addView(enabledSwitch, new LinearLayout.LayoutParams(dp(60), dp(52)));
+        group.addView(row);
+
+        View divider = new View(this);
+        divider.setBackgroundColor(COLOR_DIVIDER);
+        if (!primary) group.addView(divider, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
+        group.addView(details);
+
+        boolean expanded = expandedEffectSettings.contains(key);
+        updateEffectDisclosure(disclosure, chevron, label, expanded);
+        setRevealState(details, expanded, false);
+        disclosure.setFocusable(true);
+        disclosure.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                boolean next = !expandedEffectSettings.contains(key);
+                if (next) {
+                    expandedEffectSettings.add(key);
+                } else {
+                    expandedEffectSettings.remove(key);
+                }
+                updateEffectDisclosure(disclosure, chevron, label, next);
+                setRevealState(details, next, true);
+            }
+        });
+        return group;
+    }
+
+    private void updateEffectDisclosure(View disclosure, TextView chevron,
+            String label, boolean expanded) {
+        chevron.setText(expanded ? "\u25BE" : "\u25B8");
+        disclosure.setContentDescription((expanded ? "Collapse " : "Expand ") + label + " settings");
+    }
+
+    private LinearLayout effectSettingsDetails() {
+        LinearLayout details = verticalGroup();
+        details.setPaddingRelative(dp(12), 0, 0, dp(4));
+        return details;
+    }
+
+    private View unlockEffectSettings() {
+        LinearLayout effectDetails = effectSettingsDetails();
+        effectDetails.addView(timeWindowControl("Unlock effect active hours",
+                OverlayPrefs.UNLOCK_EFFECT_TIME_ENABLED, OverlayPrefs.UNLOCK_EFFECT_TIME_START,
+                OverlayPrefs.UNLOCK_EFFECT_TIME_END, true));
+        effectDetails.addView(effectSetting("Unlock effect sound",
+                OverlayPrefs.UNLOCK_EFFECT_SOUND_ENABLED, false,
+                timeWindowControl("Unlock sound active hours",
+                        OverlayPrefs.UNLOCK_EFFECT_SOUND_TIME_ENABLED,
+                        OverlayPrefs.UNLOCK_EFFECT_SOUND_TIME_START,
+                        OverlayPrefs.UNLOCK_EFFECT_SOUND_TIME_END, true)));
+        effectDetails.addView(effectSetting("Lock effect sound", OverlayPrefs.LOCK_SOUND_ENABLED,
+                false, timeWindowControl("Lock sound active hours",
+                        OverlayPrefs.LOCK_SOUND_TIME_ENABLED, OverlayPrefs.LOCK_SOUND_TIME_START,
+                        OverlayPrefs.LOCK_SOUND_TIME_END, true)));
+
+        LinearLayout hintDetails = effectSettingsDetails();
+        hintDetails.addView(timeWindowControl("Unlock hint active hours",
+                OverlayPrefs.UNLOCK_HINT_TIME_ENABLED, OverlayPrefs.UNLOCK_HINT_TIME_START,
+                OverlayPrefs.UNLOCK_HINT_TIME_END, true));
+        hintDetails.addView(effectSetting("Hint sounds", OverlayPrefs.UNLOCK_HINT_SOUND_ENABLED,
+                false, timeWindowControl("Hint sound active hours",
+                        OverlayPrefs.UNLOCK_HINT_SOUND_TIME_ENABLED,
+                        OverlayPrefs.UNLOCK_HINT_SOUND_TIME_START,
+                        OverlayPrefs.UNLOCK_HINT_SOUND_TIME_END, true)));
+        effectDetails.addView(effectSetting("Unlock hints", OverlayPrefs.UNLOCK_HINT_ENABLED,
+                false, hintDetails));
+        return effectSetting("Enable unlock effect on lockscreen", OverlayPrefs.UNLOCK_EFFECT_ENABLED,
+                true, effectDetails);
+    }
+
     private View effectSelector() {
         highFrameRateSwitches.clear();
         LinearLayout root = verticalGroup();
@@ -2831,72 +2986,9 @@ public class ControlActivity extends Activity {
         controlsParams.setMargins(0, 0, 0, dp(12));
         controls.setLayoutParams(controlsParams);
         styleCard(controls);
-        controls.addView(sectionTitle("Unlock effect"));
 
         int current = pendingUnlockEffect >= 0 ? pendingUnlockEffect : OverlayPrefs.unlockEffect(this);
-        LinearLayout effectTiming = verticalGroup();
-        effectTiming.addView(timeWindowControl("Effect active hours",
-                OverlayPrefs.UNLOCK_EFFECT_TIME_ENABLED,
-                OverlayPrefs.UNLOCK_EFFECT_TIME_START,
-                OverlayPrefs.UNLOCK_EFFECT_TIME_END));
-
-        LinearLayout effectSoundTiming = verticalGroup();
-        effectSoundTiming.addView(timeWindowControl("Effect sound active hours",
-                OverlayPrefs.UNLOCK_EFFECT_SOUND_TIME_ENABLED,
-                OverlayPrefs.UNLOCK_EFFECT_SOUND_TIME_START,
-                OverlayPrefs.UNLOCK_EFFECT_SOUND_TIME_END));
-
-        LinearLayout lockSoundTiming = verticalGroup();
-        lockSoundTiming.addView(timeWindowControl("Lock sound active hours",
-                OverlayPrefs.LOCK_SOUND_TIME_ENABLED,
-                OverlayPrefs.LOCK_SOUND_TIME_START,
-                OverlayPrefs.LOCK_SOUND_TIME_END));
-
-        LinearLayout effectExtras = verticalGroup();
-        effectExtras.addView(toggleWithAutomation("Effect sounds",
-                OverlayPrefs.UNLOCK_EFFECT_SOUND_ENABLED,
-                true,
-                "lockscreen_effect_sound",
-                effectSoundTiming,
-                null));
-        LinearLayout hintTiming = verticalGroup();
-        hintTiming.addView(timeWindowControl("Hint active hours",
-                OverlayPrefs.UNLOCK_HINT_TIME_ENABLED,
-                OverlayPrefs.UNLOCK_HINT_TIME_START,
-                OverlayPrefs.UNLOCK_HINT_TIME_END));
-
-        LinearLayout hintSoundTiming = verticalGroup();
-        hintSoundTiming.addView(timeWindowControl("Hint sound active hours",
-                OverlayPrefs.UNLOCK_HINT_SOUND_TIME_ENABLED,
-                OverlayPrefs.UNLOCK_HINT_SOUND_TIME_START,
-                OverlayPrefs.UNLOCK_HINT_SOUND_TIME_END));
-
-        LinearLayout hintExtras = verticalGroup();
-        hintExtras.addView(toggleWithAutomation("Hint sounds",
-                OverlayPrefs.UNLOCK_HINT_SOUND_ENABLED,
-                true,
-                "lockscreen_hint_sound",
-                hintSoundTiming,
-                null));
-        effectExtras.addView(toggleWithAutomation("Unlock hints",
-                OverlayPrefs.UNLOCK_HINT_ENABLED,
-                true,
-                "lockscreen_hint",
-                hintTiming,
-                hintExtras));
-        effectExtras.addView(toggleWithAutomation("Lock effect sound",
-                OverlayPrefs.LOCK_SOUND_ENABLED,
-                true,
-                "lockscreen_lock_sound",
-                lockSoundTiming,
-                null));
-
-        controls.addView(toggleWithAutomation("Unlock effect on lockscreen",
-                OverlayPrefs.UNLOCK_EFFECT_ENABLED,
-                true,
-                "lockscreen_effect",
-                effectTiming,
-                effectExtras));
+        controls.addView(unlockEffectSettings());
         View backgroundWarning = missingColormapWarning(current);
         if (backgroundWarning != null) {
             root.addView(backgroundWarning);
