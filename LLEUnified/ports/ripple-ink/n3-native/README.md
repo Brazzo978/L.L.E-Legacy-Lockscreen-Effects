@@ -44,3 +44,11 @@ strict 60px projection gate succeeds. The host harness emulates the same
 `reset` and `destroy` join a pending worker. `reset` clears local velocity and
 pressure surfaces but deliberately never reseeds the process-global random
 stream, matching ENB4's absence of a seed call.
+## Touch audio
+
+The ENB4 Keyguard wrapper sets the water drag threshold to 20% of the shorter
+display side. It plays the contact sample at DOWN or long UP and the drag
+sample after a threshold-crossing MOVE. A new drag sound fades the preceding
+stream. L.L.E emits these sounds from the same accepted actions that inject
+the water impulses. Ink deposition continues through the separate worker
+mailbox for finger and S Pen input.

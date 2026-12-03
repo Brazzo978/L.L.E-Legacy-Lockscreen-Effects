@@ -8,15 +8,10 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
-import android.media.AudioAttributes;
-import android.media.SoundPool;
 import android.opengl.GLES20;
 import android.opengl.GLSurfaceView;
 import android.opengl.Matrix;
-import android.os.Handler;
-import android.os.Looper;
 import android.os.SystemClock;
-import android.provider.Settings;
 import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
@@ -25,7 +20,6 @@ import com.android.internal.policy.impl.keyguard.sec.JniWaterRippleRender;
 
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -47,11 +41,6 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
     private static final String TAG = "LLE64S3Ripple";
     private static final long GL_CLEANUP_TIMEOUT_MS = 350L;
     private static final long LONG_PRESS_RIPPLE_MS = 600L;
-    private static final int STOCK_DRAG_RIPPLE_THRESHOLD_PX = 150;
-    private static final int INK_DRAG_RIPPLE_THRESHOLD_PX = 180;
-    private static final int STOCK_REFERENCE_SHORT_SIDE_PX = 720;
-    private static final int DRAG_SOUND_FADE_STEPS = 5;
-    private static final long DRAG_SOUND_FADE_STEP_MS = 10L;
     /* The original renderer advances the solver once per frame and targets a 60 Hz display.
      * Keep that intended cadence on a monotonic clock so faster panels change presentation
      * smoothness only, never propagation speed. */
@@ -72,8 +61,7 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
     private final Object bitmapLock = new Object();
     private final Set<Bitmap> ownedBitmaps = Collections.newSetFromMap(
             new IdentityHashMap<Bitmap, Boolean>());
-    private final Object touchSoundLock = new Object();
-    private final Handler touchSoundHandler = new Handler(Looper.getMainLooper());
+    private final RippleTouchAudio touchAudio;
     private final Object readinessLock = new Object();
 
     private volatile boolean destroyed;
@@ -98,12 +86,6 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
     private volatile String backgroundDebugStatus = "not_set";
     private Runnable affordanceRunnable;
     private volatile int affordanceGeneration;
-    private SoundPool touchSoundPool;
-    private int touchDownSoundId;
-    private int touchUpSoundId;
-    private int lastTouchStreamId;
-    private final Set<Integer> loadedTouchSoundIds = new HashSet<Integer>();
-    private final Set<Integer> pendingTouchSoundIds = new HashSet<Integer>();
     private int readinessState = UnlockEffectReadiness.STATE_CONSTRUCTED;
     private String readinessDetail = "constructed";
     private UnlockEffectReadiness.ReadinessListener readinessListener;
@@ -129,9 +111,9 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
         setZOrderOnTop(true);
         getHolder().setFormat(PixelFormat.TRANSLUCENT);
         setBackgroundColor(Color.TRANSPARENT);
+        touchAudio = new RippleTouchAudio(context, TAG, 10);
         setRenderer(rippleRenderer);
         setRenderMode(RENDERMODE_WHEN_DIRTY);
-        initializeTouchSounds(context);
 
         if (!ownsNativeSlot) {
             Log.e(TAG, effectName() + " singleton already owned; this view stays inert");
@@ -428,7 +410,7 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
 
         pauseRendererBounded(true);
         recycleAllOwnedBitmaps();
-        releaseTouchSounds();
+        touchAudio.release();
         externalBackground = false;
         NATIVE_OWNER.compareAndSet(this, null);
     }
@@ -559,156 +541,9 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
         }
     }
 
-    private void initializeTouchSounds(Context context) {
-        SoundPool pool = null;
-        try {
-            pool = new SoundPool.Builder()
-                    .setMaxStreams(10)
-                    .setAudioAttributes(EffectAudio.soundPoolAttributes(getContext()))
-                    .build();
-            pool.setOnLoadCompleteListener(new SoundPool.OnLoadCompleteListener() {
-                @Override
-                public void onLoadComplete(
-                        SoundPool completedPool, int sampleId, int status) {
-                    onTouchSoundLoadComplete(completedPool, sampleId, status);
-                }
-            });
-            synchronized (touchSoundLock) {
-                touchSoundPool = pool;
-                loadedTouchSoundIds.clear();
-                pendingTouchSoundIds.clear();
-            }
-            int downId = pool.load(context, R.raw.s3_ripple_down, 1);
-            int upId = pool.load(context, R.raw.s3_ripple_up, 1);
-            synchronized (touchSoundLock) {
-                touchDownSoundId = downId;
-                touchUpSoundId = upId;
-            }
-        } catch (RuntimeException exception) {
-            if (pool != null) {
-                pool.release();
-            }
-            synchronized (touchSoundLock) {
-                touchSoundPool = null;
-                touchDownSoundId = 0;
-                touchUpSoundId = 0;
-                loadedTouchSoundIds.clear();
-                pendingTouchSoundIds.clear();
-            }
-            Log.w(TAG, "Could not initialize original Ripple touch sounds", exception);
-        }
-    }
-
-    private void onTouchSoundLoadComplete(
-            SoundPool completedPool, int sampleId, int status) {
-        synchronized (touchSoundLock) {
-            if (completedPool != touchSoundPool) {
-                return;
-            }
-            if (status != 0) {
-                pendingTouchSoundIds.remove(sampleId);
-                Log.w(TAG, "Ripple touch sound load failed id=" + sampleId
-                        + " status=" + status);
-                return;
-            }
-            loadedTouchSoundIds.add(sampleId);
-            if (pendingTouchSoundIds.remove(sampleId)
-                    && OverlayPrefs.unlockEffectSoundAllowedNow(getContext())
-                    && systemLockSoundsEnabled()) {
-                playLoadedTouchSoundLocked(completedPool, sampleId, "deferred");
-            }
-        }
-    }
-
     private void playTouchSound(boolean down) {
-        if (!OverlayPrefs.unlockEffectSoundAllowedNow(getContext())
-                || !systemLockSoundsEnabled()) {
-            return;
-        }
-        synchronized (touchSoundLock) {
-            int soundId = down ? touchDownSoundId : touchUpSoundId;
-            if (touchSoundPool == null || soundId == 0) {
-                Log.w(TAG, "Ripple touch sound unavailable source="
-                        + (down ? "down" : "up"));
-                return;
-            }
-            if (!loadedTouchSoundIds.contains(soundId)) {
-                pendingTouchSoundIds.add(soundId);
-                Log.d(TAG, "Ripple touch sound queued until load source="
-                        + (down ? "down" : "up"));
-                return;
-            }
-            playLoadedTouchSoundLocked(
-                    touchSoundPool, soundId, down ? "down" : "up");
-        }
-    }
-
-    private void playLoadedTouchSoundLocked(
-            SoundPool pool, int soundId, String source) {
-        if (destroyed) {
-            return;
-        }
-        int streamId = pool.play(soundId, 1.0f, 1.0f, 0, 0, 1.0f);
-        if (streamId == 0) {
-            Log.w(TAG, "Ripple touch sound play rejected source=" + source);
-            return;
-        }
-        Log.d(TAG, "Ripple touch sound played source=" + source + " stream=" + streamId);
-        if (!inkMode && soundId == touchUpSoundId && lastTouchStreamId != 0) {
-            // Samsung fades the previous sound on a drag. Retain the actual ID because a
-            // SoundPool stream ID is an opaque handle in the Android API.
-            fadeTouchStream(pool, lastTouchStreamId);
-        }
-        lastTouchStreamId = streamId;
-    }
-
-    private void fadeTouchStream(final SoundPool pool, final int streamId) {
-        final long startedAt = SystemClock.uptimeMillis();
-        touchSoundHandler.post(new Runnable() {
-            @Override
-            public void run() {
-                synchronized (touchSoundLock) {
-                    if (pool != touchSoundPool || destroyed) {
-                        return;
-                    }
-                    long elapsedMs = SystemClock.uptimeMillis() - startedAt;
-                    int step = (int) Math.min(DRAG_SOUND_FADE_STEPS,
-                            1 + elapsedMs / DRAG_SOUND_FADE_STEP_MS);
-                    float volume = 1.0f - step / (float) DRAG_SOUND_FADE_STEPS;
-                    pool.setVolume(streamId, volume, volume);
-                    if (step < DRAG_SOUND_FADE_STEPS) {
-                        touchSoundHandler.postAtTime(this,
-                                startedAt + step * DRAG_SOUND_FADE_STEP_MS);
-                    } else {
-                        Log.d(TAG, "Ripple touch sound fade complete stream=" + streamId
-                                + " afterMs=" + elapsedMs);
-                    }
-                }
-            }
-        });
-    }
-
-    private boolean systemLockSoundsEnabled() {
-        try {
-            return EffectAudio.platformSoundSwitchAllows(getContext());
-        } catch (RuntimeException exception) {
-            return true;
-        }
-    }
-
-    private void releaseTouchSounds() {
-        synchronized (touchSoundLock) {
-            touchSoundHandler.removeCallbacksAndMessages(null);
-            if (touchSoundPool != null) {
-                touchSoundPool.setOnLoadCompleteListener(null);
-                touchSoundPool.release();
-                touchSoundPool = null;
-            }
-            touchDownSoundId = 0;
-            touchUpSoundId = 0;
-            lastTouchStreamId = 0;
-            loadedTouchSoundIds.clear();
-            pendingTouchSoundIds.clear();
+        if (!destroyed) {
+            touchAudio.play(down);
         }
     }
 
@@ -721,9 +556,8 @@ public final class S3Arm64RippleEffectView extends GLSurfaceView
     }
 
     static int dragRippleThresholdPx(int shortSide, boolean inkMode) {
-        int reference = inkMode ? INK_DRAG_RIPPLE_THRESHOLD_PX : STOCK_DRAG_RIPPLE_THRESHOLD_PX;
-        int scaled = Math.round(reference * (shortSide / (float) STOCK_REFERENCE_SHORT_SIDE_PX));
-        return Math.max(reference, scaled);
+        return inkMode ? RippleGestureCadence.inkThresholdPx(shortSide)
+                : RippleGestureCadence.waterThresholdPx(shortSide);
     }
 
     /** Fixed legacy solver clock; rendering may still follow the display refresh rate. */

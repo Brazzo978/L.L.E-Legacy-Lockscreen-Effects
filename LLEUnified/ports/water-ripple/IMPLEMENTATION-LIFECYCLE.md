@@ -28,13 +28,13 @@ Questa integrazione è collegata al picker LLE64 come `S3 Water Ripple (Early Al
 - Ogni input conserva `downTime` ed `eventTime` da `SystemClock.uptimeMillis()`; il thread GL scarta eventi temporalmente precedenti all'ultimo elaborato.
 - Sequenza normale S3 conservata:
   - down: impulso `4 * intensity`;
-  - move: accumula la distanza intera e genera un impulso `3 * intensity` oltre la soglia `max(150, round(150 * shortSide / 720))`. Il suono della scia parte con l'onda. Il percorso Ink mantiene il riferimento `180/720`.
+  - move: accumula la distanza intera e genera un impulso `3 * intensity` oltre la soglia `max(150, round(150 * shortSide / 720))`. Il suono della scia parte con l'onda. N2 Ink in Water usa `int(0.2 * shortSide)`, come il wrapper Samsung Indigo.
   - up tenuto `>600 ms`: impulso `4 * intensity`;
   - cancel: chiude il gesto senza nuovo impulso.
 - Coordinate conservate come nell'originale: conversione screen→mesh con ratio portrait `30/46`, landscape `45/25`, chiamata native con asse scambiato `ripple(glY, glX, ...)`.
 - Multi-touch `>1` viene soppresso; al ritorno a un dito l'origine incrementale viene riallineata senza un nuovo down/ripple.
 - `ACTION_UP` usa direttamente le coordinate terminali senza un MOVE sintetico precedente.
-- I suoni originali down/up sono riprodotti a velocità `1.0`, secondo toggle, orari L.L.E e impostazione lockscreen di sistema. Lo hint è silenzioso. In S3, ogni nuovo suono di scia attenua lo stream precedente in cinque passi distanziati di 10 ms sul thread principale, senza ritardare il gesto.
+- I suoni originali down/up sono riprodotti a velocità `1.0`, secondo toggle, orari L.L.E e impostazione lockscreen di sistema. Lo hint è silenzioso. Ogni nuovo suono di scia in S3 e N2 attenua lo stream precedente in cinque passi distanziati di 10 ms sul thread principale, senza ritardare il gesto.
 - Nessun `onTouch()` ink viene chiamato nella modalità normale, coerente col caller Samsung.
 
 ### Simulazione e frame order

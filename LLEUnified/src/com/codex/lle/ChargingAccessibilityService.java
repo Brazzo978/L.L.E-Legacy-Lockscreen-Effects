@@ -9427,14 +9427,12 @@ public class ChargingAccessibilityService extends AccessibilityService
             return;
         }
         boolean unlockTriggered = distance >= dp(UNLOCK_TRIGGER_DISTANCE_DP);
-        if (unlockEffectRenderer instanceof RippleInkPortEffectView
-                && OverlayPrefs.sPenRippleInkEnabled(this)) {
+        if (unlockEffectRenderer instanceof RippleInkPortEffectView) {
             RippleInkPortEffectView rippleInk = (RippleInkPortEffectView) unlockEffectRenderer;
-            if (isPressureStylus(toolType)) {
-                rippleInk.finishStylusGesture(unlockTriggered);
-            } else {
-                rippleInk.finishWaterOnlyGesture(unlockTriggered);
-            }
+            boolean stylusOnly = OverlayPrefs.sPenRippleInkEnabled(this);
+            boolean inkEnabled = !stylusOnly || isPressureStylus(toolType);
+            float touchPressure = stylusOnly ? (inkEnabled ? pressure : 0.0f) : 1.0f;
+            rippleInk.finishGestureAt(screenX, screenY, touchPressure, inkEnabled);
         } else if (unlockEffectRenderer instanceof S3Arm64RippleEffectView) {
             ((S3Arm64RippleEffectView) unlockEffectRenderer).finishGestureAt(
                     screenX, screenY, unlockTriggered);

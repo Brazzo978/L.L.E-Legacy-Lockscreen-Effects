@@ -8,8 +8,10 @@ public final class S3RippleAudioCadenceTest {
         assertThreshold(150, 720, false);
         assertThreshold(225, 1080, false);
         assertThreshold(300, 1440, false);
-        assertThreshold(180, 720, true);
-        assertThreshold(360, 1440, true);
+        assertThreshold(150, 0, true);
+        assertThreshold(144, 720, true);
+        assertThreshold(144, 724, true);
+        assertThreshold(288, 1440, true);
     }
 
     private static void assertThreshold(int expected, int shortSide, boolean inkMode) {
