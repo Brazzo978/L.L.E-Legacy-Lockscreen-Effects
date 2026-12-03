@@ -1089,9 +1089,50 @@ public class ControlActivity extends Activity {
     private View seasonalAppThemeControls() {
         LinearLayout panel = verticalGroup();
         styleInsetPanel(panel);
-        panel.addView(subsectionTitle("Seasonal app theme"));
         final SeasonCalendar.AppTheme current = seasonalAppTheme();
-        TextView selector = outlineButton(current.label, new View.OnClickListener() {
+        LinearLayout selector = new LinearLayout(this);
+        selector.setGravity(Gravity.CENTER_VERTICAL);
+        selector.setMinimumHeight(dp(64));
+        selector.setPaddingRelative(dp(14), dp(10), dp(10), dp(10));
+        selector.setBackground(controlRowBackground(false));
+
+        LinearLayout labels = verticalGroup();
+        labels.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        TextView title = new TextView(this);
+        title.setText("Seasonal app theme");
+        title.setTextSize(16f);
+        title.setTextColor(COLOR_TEXT);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        labels.addView(title);
+
+        TextView value = new TextView(this);
+        value.setText(current.label);
+        value.setTextSize(13f);
+        value.setTextColor(COLOR_MUTED);
+        labels.addView(value);
+        selector.addView(labels, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView chevron = new TextView(this);
+        chevron.setText("\u25BE");
+        chevron.setTextSize(23f);
+        chevron.setGravity(Gravity.CENTER);
+        chevron.setTextColor(COLOR_ACCENT_DEEP);
+        chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        selector.addView(chevron, new LinearLayout.LayoutParams(dp(36), dp(40)));
+
+        selector.setContentDescription("Seasonal app theme, " + current.label);
+        selector.setFocusable(true);
+        selector.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(View view,
+                    android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(view, info);
+                info.setClassName(Button.class.getName());
+                info.setCanOpenPopup(true);
+            }
+        });
+        selector.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
                 final SeasonCalendar.AppTheme[] themes = SeasonCalendar.AppTheme.values();
@@ -1115,7 +1156,6 @@ public class ControlActivity extends Activity {
                         .show();
             }
         });
-        selector.setContentDescription("Seasonal app theme, " + current.label);
         panel.addView(selector);
         return panel;
     }
