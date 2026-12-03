@@ -5,15 +5,13 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.os.SystemClock;
 import android.view.View;
-import android.view.ViewOutlineProvider;
 import java.util.Random;
 
-/** Still winter illustration with a small foreground snowfall in the app header area. */
+/** Still winter illustration and snowfall behind the app controls. */
 final class WinterBackdropView extends View {
     private static final long FRAME_INTERVAL_MS = 33L;
     private final Paint imagePaint = new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -21,7 +19,7 @@ final class WinterBackdropView extends View {
     private final Rect source = new Rect();
     private final Rect destination = new Rect();
     private final Rect visibleArea = new Rect();
-    private final Flake[] flakes = new Flake[32];
+    private final Flake[] flakes = new Flake[48];
     private final float density;
     private final long createdAt = SystemClock.uptimeMillis();
     private Bitmap art;
@@ -33,13 +31,6 @@ final class WinterBackdropView extends View {
         snowPaint.setColor(Color.WHITE);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         setBackgroundColor(0xff102b48);
-        setOutlineProvider(new ViewOutlineProvider() {
-            @Override
-            public void getOutline(View view, Outline outline) {
-                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), 18f * density);
-            }
-        });
-        setClipToOutline(true);
         Random random = new Random(91L);
         for (int i = 0; i < flakes.length; i++) {
             flakes[i] = new Flake(random);
@@ -75,8 +66,7 @@ final class WinterBackdropView extends View {
         int cropWidth = Math.round(width / scale);
         int cropHeight = Math.round(height / scale);
         int left = (art.getWidth() - cropWidth) / 2;
-        int top = Math.max(0, Math.min(art.getHeight() - cropHeight,
-                Math.round(art.getHeight() * 0.727f) - cropHeight / 2));
+        int top = (art.getHeight() - cropHeight) / 2;
         source.set(left, top, left + cropWidth, top + cropHeight);
     }
 

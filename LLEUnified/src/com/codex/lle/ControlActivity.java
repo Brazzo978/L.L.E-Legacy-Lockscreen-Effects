@@ -184,7 +184,7 @@ public class ControlActivity extends Activity {
     };
     private SharedPreferences prefs;
     private TextView accessibilityStatus;
-    private Switch serviceSwitch;
+    private HeaderSwitch serviceSwitch;
     private Button chargingDoodleTabButton;
     private Button lockscreenEffectTabButton;
     private Button advancedTabButton;
@@ -199,6 +199,7 @@ public class ControlActivity extends Activity {
     private FrameLayout appScene;
     private GraceBackdropView appBackdrop;
     private WinterBackdropView winterBackdrop;
+    private boolean winterDecorationActive;
     private final BroadcastReceiver winterDateReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             updateWinterBackdrop();
@@ -313,6 +314,9 @@ public class ControlActivity extends Activity {
         scene.addView(appBackdrop, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
+        winterBackdrop = new WinterBackdropView(this);
+        scene.addView(winterBackdrop, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         LinearLayout outer = new LinearLayout(this);
         outer.setOrientation(LinearLayout.VERTICAL);
@@ -330,11 +334,6 @@ public class ControlActivity extends Activity {
         root.setPadding(0, dp(8), 0, dp(24));
         root.setBackgroundColor(Color.TRANSPARENT);
 
-        winterBackdrop = new WinterBackdropView(this);
-        LinearLayout.LayoutParams winterParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(164));
-        winterParams.setMargins(dp(12), dp(4), dp(12), dp(8));
-        root.addView(winterBackdrop, winterParams);
         updateWinterBackdrop();
 
         final View tabsView = tabSelector();
@@ -354,15 +353,6 @@ public class ControlActivity extends Activity {
         mainScrollView = scrollView;
         scrollView.setFillViewport(true);
         scrollView.setBackgroundColor(Color.TRANSPARENT);
-        scrollView.setOnScrollChangeListener(new View.OnScrollChangeListener() {
-            @Override
-            public void onScrollChange(View view, int x, int y, int oldX, int oldY) {
-                if (winterBackdrop.isShown()
-                        && oldY >= winterBackdrop.getBottom() && y < winterBackdrop.getBottom()) {
-                    winterBackdrop.invalidate();
-                }
-            }
-        });
         scrollView.addView(root, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT,
                 ScrollView.LayoutParams.WRAP_CONTENT));
@@ -461,8 +451,15 @@ public class ControlActivity extends Activity {
 
     private void updateWinterBackdrop() {
         boolean winter = SeasonCalendar.winterBackdropActive(Calendar.getInstance());
+        boolean changed = winter != winterDecorationActive;
+        winterDecorationActive = winter;
         winterBackdrop.update(winter, uiAnimationsEnabled());
-        appBackdrop.setWinter(winter);
+        appBackdrop.setVisibility(winter && winterBackdrop.getVisibility() == View.VISIBLE
+                ? View.GONE : View.VISIBLE);
+        serviceSwitch.setWinter(winter);
+        if (changed && tabContent != null) {
+            showTab(selectedTab, false, 0);
+        }
     }
 
     @Override
@@ -807,7 +804,7 @@ public class ControlActivity extends Activity {
         }
         titleStack.addView(subtitle);
 
-        serviceSwitch = new Switch(this);
+        serviceSwitch = new HeaderSwitch();
         serviceSwitch.setText("");
         serviceSwitch.setTextSize(13f);
         serviceSwitch.setTextColor(COLOR_TEXT);
@@ -8192,9 +8189,15 @@ public class ControlActivity extends Activity {
     }
 
     private GradientDrawable cardBackground(boolean accent) {
+        int top = uiColor(Color.argb(252, 255, 255, 255), appearance.surface);
+        int bottom = uiColor(Color.rgb(249, 252, 253), Color.rgb(21, 31, 42));
+        if (winterDecorationActive) {
+            top = (top & 0x00ffffff) | (uiColor(233, 201) << 24);
+            bottom = (bottom & 0x00ffffff) | (uiColor(230, 191) << 24);
+        }
         return gradient(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[] {uiColor(Color.argb(252, 255, 255, 255), appearance.surface), uiColor(Color.rgb(249, 252, 253), Color.rgb(21, 31, 42))},
+                new int[] {top, bottom},
                 dp(22),
                 accent ? uiColor(Color.rgb(198, 224, 226), Color.rgb(49, 88, 94)) : Color.argb(105, 170, 192, 204),
                 dp(1));
@@ -8436,14 +8439,13 @@ public class ControlActivity extends Activity {
                 new int[] {uiColor(Color.rgb(198, 211, 227), appearance.divider)}));
     }
 
-    private final class GraceBackdropView extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path shape = new Path();
+    private final class HeaderSwitch extends Switch {
+        private final Paint hatPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path hat = new Path();
         private boolean winter;
 
-        GraceBackdropView() {
+        HeaderSwitch() {
             super(ControlActivity.this);
-            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
 
         void setWinter(boolean winter) {
@@ -8456,10 +8458,45 @@ public class ControlActivity extends Activity {
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            if (winter) {
-                canvas.drawColor(uiColor(Color.rgb(226, 237, 248), Color.rgb(13, 25, 40)));
+            if (!winter || !isChecked()) {
                 return;
             }
+            Rect thumb = getThumbDrawable().getBounds();
+            float unit = thumb.width() / 24f;
+            float x = thumb.exactCenterX();
+            float y = Math.max(12f * unit, thumb.top + 6f * unit);
+            canvas.save();
+            canvas.translate(x, y);
+            canvas.scale(unit, unit);
+            canvas.rotate(-12f);
+            hat.reset();
+            hat.moveTo(-9f, -1f);
+            hat.cubicTo(-8f, -6f, -4f, -12f, 0f, -11f);
+            hat.cubicTo(5f, -11f, 7f, -6f, 11f, -7f);
+            hat.cubicTo(9f, -4f, 6f, -5f, 4f, -7f);
+            hat.lineTo(8f, -1f);
+            hat.close();
+            hatPaint.setColor(0xffda3046);
+            canvas.drawPath(hat, hatPaint);
+            hatPaint.setColor(0xfffff8ef);
+            canvas.drawRoundRect(-10f, -2f, 9f, 2f, 2f, 2f, hatPaint);
+            canvas.drawCircle(11f, -7f, 2.4f, hatPaint);
+            canvas.restore();
+        }
+    }
+
+    private final class GraceBackdropView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path shape = new Path();
+
+        GraceBackdropView() {
+            super(ControlActivity.this);
+            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
             int width = getWidth();
             int height = getHeight();
             paint.setShader(new LinearGradient(0f, 0f, 0f, height,
