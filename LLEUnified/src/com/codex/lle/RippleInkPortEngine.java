@@ -544,6 +544,12 @@ public final class RippleInkPortEngine {
         return (surfaceWidth > surfaceHeight ? LANDSCAPE_INTENSITY : PORTRAIT_INTENSITY) * intensityMultiplier;
     }
 
+    void injectAffordance(float localX, float localY) {
+        if (surfaceWidth > 0 && surfaceHeight > 0 && !touched) {
+            injectWater(localX, localY, 4.0f * currentIntensity());
+        }
+    }
+
     private void injectWater(float localX, float localY, float strength) {
         float xRatio = surfaceWidth > surfaceHeight ? 45.0f : 30.0f;
         float yRatio = surfaceWidth > surfaceHeight ? 25.0f : 46.0f;

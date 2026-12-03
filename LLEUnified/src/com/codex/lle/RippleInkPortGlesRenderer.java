@@ -237,6 +237,14 @@ final class RippleInkPortGlesRenderer
         }
     }
 
+    void injectAffordance(float x, float y) {
+        idleSignal.onActivity();
+        if (!engine.isWaterActive() && !fluidPipeline.hasVisibleTail()) {
+            engine.resetFrameClock();
+        }
+        engine.injectAffordance(x, y);
+    }
+
     void reset() {
         engine.reset();
         fluidPipeline.reset();

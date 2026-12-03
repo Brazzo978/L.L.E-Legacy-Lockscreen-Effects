@@ -55,6 +55,7 @@ public final class RippleInkPortEffectView extends GLSurfaceView
     private boolean activeGestureInkEnabled = true;
     private long gestureDownAtMs;
     private volatile int animationGeneration;
+    private volatile int affordanceGeneration;
     private Runnable affordanceRunnable;
 
     public RippleInkPortEffectView(Context context) {
@@ -201,7 +202,6 @@ public final class RippleInkPortEffectView extends GLSurfaceView
 
     private void beginGestureWithPressure(float screenX, float screenY, float pressure,
             boolean inkEnabled) {
-        cancelAffordance();
         float[] local = toLocal(screenX, screenY);
         gestureDownAtMs = SystemClock.uptimeMillis();
         lastSoundX = local[0];
@@ -319,20 +319,32 @@ public final class RippleInkPortEffectView extends GLSurfaceView
     }
 
     @Override
-    public void showUnlockAffordance(final Rect screenRect, long startDelayMs) {
+    public void showUnlockAffordance(Rect screenRect, long startDelayMs) {
         cancelAffordance();
         if (screenRect == null || !canAcceptCommands()) {
             return;
         }
+        final Rect target = new Rect(screenRect);
+        final int generation = affordanceGeneration;
         affordanceRunnable = new Runnable() {
             @Override
             public void run() {
-                if (!canAcceptCommands()) {
+                affordanceRunnable = null;
+                if (!canAcceptCommands() || generation != affordanceGeneration
+                        || !OverlayPrefs.unlockHintAllowedNow(getContext())) {
                     return;
                 }
-                // Samsung affordance invokes only the water ripple helper. It never sends a
-                // synthetic RippleInk onTouch DOWN/UP pair, which would create a false cloud.
-                // The app-owned water path is refreshed by the normal renderer wake-up here.
+                final float[] local = toLocal(target.centerX(), target.centerY());
+                ++animationGeneration;
+                queueEvent(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (canAcceptCommands() && generation == affordanceGeneration) {
+                            rippleRenderer.injectAffordance(local[0], local[1]);
+                        }
+                    }
+                });
+                activateContinuousRendering();
                 requestRender();
             }
         };
@@ -481,6 +493,7 @@ public final class RippleInkPortEffectView extends GLSurfaceView
             return;
         }
         paused = true;
+        cancelAffordance();
         try {
             queueEvent(new Runnable() {
                 @Override
@@ -551,6 +564,9 @@ public final class RippleInkPortEffectView extends GLSurfaceView
         if (!canAcceptCommands()) {
             return;
         }
+        if (action == RippleInkPortEngine.ACTION_DOWN) {
+            cancelAffordance();
+        }
         lastLocalX = localX;
         lastLocalY = localY;
         ++animationGeneration;
@@ -611,6 +627,7 @@ public final class RippleInkPortEffectView extends GLSurfaceView
     }
 
     private void cancelAffordance() {
+        ++affordanceGeneration;
         if (affordanceRunnable != null) {
             removeCallbacks(affordanceRunnable);
             affordanceRunnable = null;
