@@ -597,16 +597,15 @@ public final class S6WaterDropletAppOwnedEffectView extends FrameLayout
         int width = renderWidth();
         int height = renderHeight();
 
-        /*
-         * Produce both stock texture orientations independently from the
-         * original source. Deriving landscape from the portrait crop loses
-         * the source's side content and changes refraction sampling.
-         */
+        // An exact shared-cache match leaves the GL copy uncropped, so it
+        // can supply either orientation. Otherwise keep both crops from
+        // the original source to preserve side content and refraction.
         boolean borrowedPortrait = BackgroundSourceRenderer.canBorrowSharedCache(
                 source, sourceName, width, height);
         Bitmap portrait = borrowedPortrait
                 ? source : centerCrop(source, width, height);
-        Bitmap landscape = centerCrop(source, height, width);
+        Bitmap landscape = borrowedPortrait && height >= width
+                ? null : centerCrop(source, height, width);
         Bitmap rendererPortrait =
                 portrait.copy(Bitmap.Config.ARGB_8888, false);
         if (rendererPortrait == null) {
@@ -616,7 +615,6 @@ public final class S6WaterDropletAppOwnedEffectView extends FrameLayout
             recycle(landscape);
             return;
         }
-        rendererPortrait.prepareToDraw();
 
         releasePortraitBackground();
         portraitBackground = portrait;
@@ -634,8 +632,7 @@ public final class S6WaterDropletAppOwnedEffectView extends FrameLayout
                 "refraction source=" + backgroundSourceName
                         + " portrait=" + portrait.getWidth()
                         + "x" + portrait.getHeight()
-                        + " landscape=" + landscape.getWidth()
-                        + "x" + landscape.getHeight()
+                        + " landscape=" + (landscape == null ? "deferred" : dimensions(landscape))
                         + " portraitOwnership="
                         + (borrowedPortrait ? "shared_cache_borrow" : "private")
                         + " center=#"
@@ -699,7 +696,7 @@ public final class S6WaterDropletAppOwnedEffectView extends FrameLayout
         return normalized;
     }
 
-    private Bitmap centerCrop(
+    static Bitmap centerCrop(
             Bitmap source, int requestedWidth, int requestedHeight) {
         int width = Math.max(1, requestedWidth);
         int height = Math.max(1, requestedHeight);
@@ -752,7 +749,6 @@ public final class S6WaterDropletAppOwnedEffectView extends FrameLayout
                 sourceRect,
                 new Rect(0, 0, width, height),
                 paint);
-        output.prepareToDraw();
         return output;
     }
 

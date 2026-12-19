@@ -37,6 +37,11 @@ final class WinterBackdropView extends View {
         }
     }
 
+    // Borrowed by the greeting while the activity is visible. Never recycle it there.
+    Bitmap cabinIllustration() {
+        return art;
+    }
+
     void update(boolean inSeason, boolean animationsEnabled) {
         animate = animationsEnabled;
         if (inSeason && art == null) {

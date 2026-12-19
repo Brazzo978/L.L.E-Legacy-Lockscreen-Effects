@@ -580,8 +580,8 @@ final class ColourDropletAppOwnedGlView extends GLSurfaceView
             recycle(backgroundBitmap);
             backgroundBitmap = null;
         }
-        recycle(normalMap);
-        recycle(edgeDensityMap);
+        // Immutable GL maps can be shared by the next renderer. Reclaim
+        // them after the last reference, never recycle another view's input.
     }
 
     private void uploadFixedResources() {

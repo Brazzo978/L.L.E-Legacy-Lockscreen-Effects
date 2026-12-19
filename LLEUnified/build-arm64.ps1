@@ -52,8 +52,8 @@ if (-not (Get-Command -Name Get-FileHash -ErrorAction SilentlyContinue)) {
 
 $applicationId = if ($Tester) { "com.codex.lle64.test" } else { "com.codex.lle64" }
 $launcherLabel = if ($Tester) { "L.L.E Tester" } else { "L.L.E 64" }
-$testerVersionCode = if ($Tester -and $ValidationVersionCode -eq 0) { 54 } else { 0 }
-$testerVersionName = if ($Tester -and $ValidationVersionCode -eq 0) { "1.0.7RC2" } else { "" }
+$testerVersionCode = if ($Tester -and $ValidationVersionCode -eq 0) { 78 } else { 0 }
+$testerVersionName = if ($Tester -and $ValidationVersionCode -eq 0) { "1.0.7.2-rc1" } else { "" }
 if ($LegacyVendorEffects) {
     $launcherLabel += " Legacy"
 }
@@ -208,7 +208,13 @@ $buildFlavorName = if ($LegacyVendorEffects) {
     "samsung-free"
 }
 
+# Shared by every app-owned native target, including the ABI marker.
+$pageSizeFlags = @("-Wl,-z,max-page-size=16384", "-Wl,-z,common-page-size=16384")
+
 function Run($exe, $arguments) {
+    if ($exe -eq $clang -and $arguments -contains "-shared") {
+        $arguments = $pageSizeFlags + $arguments
+    }
     if (-not (Test-Path -LiteralPath $exe) -and -not (Get-Command $exe -ErrorAction SilentlyContinue)) {
         throw "Missing build tool: $exe"
     }
@@ -1158,7 +1164,7 @@ if ($ReleaseSigning) {
     }
 }
 
-Run (Join-Path $buildTools "zipalign.exe") @("-f", "4", $assembled, $zipaligned)
+Run (Join-Path $buildTools "zipalign.exe") @("-f", "-P", "16", "4", $assembled, $zipaligned)
 $signingArguments = if ($ReleaseSigning) {
     @("sign",
         "--ks", $ReleaseOldKeystorePath,
@@ -1256,6 +1262,39 @@ if (-not $LegacyVendorEffects -and $packagedVendorEntries.Count -ne 0) {
 if ($LegacyVendorEffects -and $packagedVendorEntries.Count -ne
         $forbiddenVendorEntries.Count) {
     throw "Legacy-vendor APK is missing expected vendor ELF entries"
+}
+# Compressed JNI entries can pass zipalign with 4 KB ELF segments. Check the
+# packaged app-owned libraries independently, including the startup ABI marker.
+Run (Join-Path $buildTools "zipalign.exe") @("-c", "-P", "16", "4", $signed)
+$verifyPages = Join-Path $out "verify-16k"
+New-Item -ItemType Directory -Force -Path $verifyPages | Out-Null
+Push-Location $verifyPages
+try {
+    $ownEntries = @($nativeEntries | Where-Object { $forbiddenVendorEntries -notcontains $_ })
+    Run "jar.exe" (@("xf", $signed) + $ownEntries)
+    foreach ($entry in $ownEntries) {
+        $headers = & $readelf -Wl (Join-Path $verifyPages $entry)
+        if ($LASTEXITCODE -ne 0) { throw "Cannot inspect ELF headers in $entry" }
+        $loads = @($headers | Where-Object { $_ -match '^\s*LOAD\s+' })
+        if (!$loads.Count) { throw "No loadable ELF segments in $entry" }
+        foreach ($line in $loads) {
+            $fields = $line.Trim() -split '\s+'
+            $alignment = [Convert]::ToInt64($fields[-1], 16)
+            $offset = [Convert]::ToInt64($fields[1], 16)
+            $address = [Convert]::ToInt64($fields[2], 16)
+            if ($alignment -lt 16384 -or ($address - $offset) % 16384 -ne 0) {
+                throw "Incompatible 16 KB ELF segment in $entry ($line)"
+            }
+        }
+        foreach ($line in ($headers | Where-Object { $_ -match '^\s*GNU_RELRO\s+' })) {
+            $fields = $line.Trim() -split '\s+'
+            $end = [Convert]::ToInt64($fields[2], 16) + [Convert]::ToInt64($fields[5], 16)
+            if ($end % 16384 -ne 0) { throw "Unaligned GNU_RELRO end in $entry" }
+        }
+    }
+    Write-Host "Verified 16 KB ELF layout for $($ownEntries.Count) app-owned libraries."
+} finally {
+    Pop-Location
 }
 $rippleApkVerify = Join-Path $out "verify-ripple-entry"
 New-Item -ItemType Directory -Force -Path $rippleApkVerify | Out-Null

@@ -35,11 +35,13 @@ import android.view.Display;
 import android.view.Choreographer;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.SurfaceView;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
+import android.widget.FrameLayout;
 import android.widget.Toast;
 
 import java.io.File;
@@ -698,6 +700,7 @@ public class ChargingAccessibilityService extends AccessibilityService
     private UnlockEffectRenderer unlockEffectRenderer;
     private UnlockEffectRenderer unlockAffordanceDeliveredRenderer;
     private View unlockEffectView;
+    private View unlockEffectWindowRoot;
     private WindowManager.LayoutParams unlockEffectWindowParams;
     private SeasonalUnlockEffectView seasonalUnlockPartnerRenderer;
     private View seasonalUnlockPartnerView;
@@ -881,6 +884,8 @@ public class ChargingAccessibilityService extends AccessibilityService
     private String pinEntryHandoffTouchRemovalMode = "none";
     private String pinEntryHandoffTouchRemovalResult = "none";
     private String pinEntryHandoffWindowAlphaResult = "none";
+    private PinSwipeTarget gestureDisplay;
+    private PinSwipeTarget pinSwipeTarget;
     private boolean pinEntryHandoffActive;
     private boolean pinEntryHandoffFailOpen;
     private boolean pinEntryHandoffLastInteractive;
@@ -911,6 +916,7 @@ public class ChargingAccessibilityService extends AccessibilityService
 
                 @Override
                 public void onDisplayRemoved(int displayId) {
+                    if (displayId == activeDisplayId) invalidatePinSwipeDisplay();
                     scheduleActiveDisplayRefresh();
                 }
 
@@ -2978,6 +2984,7 @@ public class ChargingAccessibilityService extends AccessibilityService
         int previousDisplayId = activeDisplayId;
         String previousProfile = activeDisplayProfile;
         if (previousDisplayId != Display.INVALID_DISPLAY) {
+            if (changed) invalidatePinSwipeDisplay();
             stopDebugLensLoop();
             cancelSeasonalUnlockPartnerGesture();
             destroyUnlockEffectOverlay();
@@ -4497,7 +4504,7 @@ public class ChargingAccessibilityService extends AccessibilityService
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         }
         try {
-            windowManager.addView(unlockEffectView, params);
+            windowManager.addView(unlockEffectWindowRoot, params);
         } catch (RuntimeException e) {
             if (isAlreadyAddedWindowError(e)) {
                 unlockEffectOverlayAttached = true;
@@ -4527,9 +4534,11 @@ public class ChargingAccessibilityService extends AccessibilityService
         unlockEffectOverlayAttached = true;
         refreshUnlockEffectReadiness("attached");
         bringDoodleOverlayAboveUnlockEffect();
+        final View attachedRoot = unlockEffectWindowRoot;
         unlockEffectView.post(new Runnable() {
             @Override
             public void run() {
+                if (!unlockEffectOverlayAttached || attachedRoot != unlockEffectWindowRoot) return;
                 if (unlockEffectRenderer != null) {
                     unlockEffectRenderer.warmUp();
                 }
@@ -4552,6 +4561,19 @@ public class ChargingAccessibilityService extends AccessibilityService
                 : unlockEffectRenderer.effectName())
                 + " visible=" + visible
                 + " elapsedMs=" + (SystemClock.uptimeMillis() - startedAt));
+    }
+
+    private static View createEffectWindowRoot(View rendererView) {
+        if (!(rendererView instanceof SurfaceView)) return rendererView;
+        // A redraw completion can run after WindowManager has cleared the root's
+        // parent. Keep the SurfaceView a child even when its window is detached:
+        // performDrawFinished() can still ask its parent for a transparent region.
+        // Reuse this pair for reattachment and release them together on destroy.
+        FrameLayout host = new FrameLayout(rendererView.getContext());
+        host.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        host.addView(rendererView, FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT);
+        return host;
     }
 
     private void bringDoodleOverlayAboveUnlockEffect() {
@@ -5165,6 +5187,7 @@ public class ChargingAccessibilityService extends AccessibilityService
                 }
             }
             unlockEffectRenderer = null;
+            unlockEffectWindowRoot = null;
             unlockEffectView = null;
             unlockEffectRendererType = -1;
             unlockEffectRendererNeedsRecreate = false;
@@ -5188,6 +5211,7 @@ public class ChargingAccessibilityService extends AccessibilityService
         }
         if (unlockEffectRenderer == null) {
             unlockEffectRenderer = null;
+            unlockEffectWindowRoot = null;
             unlockEffectView = null;
             Log.i(TAG, "unlock effect slot has no renderer type=" + effect);
             return;
@@ -5195,6 +5219,7 @@ public class ChargingAccessibilityService extends AccessibilityService
         long constructMs = SystemClock.uptimeMillis() - constructStartedAt;
         try {
             unlockEffectView = unlockEffectRenderer.asView();
+            unlockEffectWindowRoot = createEffectWindowRoot(unlockEffectView);
         } catch (Throwable t) {
             Log.e(TAG, "unlock effect renderer view failed type=" + effect, t);
             try {
@@ -5203,6 +5228,7 @@ public class ChargingAccessibilityService extends AccessibilityService
                 Log.d(TAG, "renderer cleanup ignored after view failure", destroyError);
             }
             unlockEffectRenderer = null;
+            unlockEffectWindowRoot = null;
             unlockEffectView = null;
             unlockEffectRendererType = -1;
             unlockEffectRendererNeedsRecreate = false;
@@ -5216,6 +5242,7 @@ public class ChargingAccessibilityService extends AccessibilityService
             try {
                 unlockEffectRenderer = createUnlockEffectFallbackRenderer(effect);
                 unlockEffectView = unlockEffectRenderer.asView();
+                unlockEffectWindowRoot = createEffectWindowRoot(unlockEffectView);
                 Log.w(TAG, "renderer view fallback ready failedType="
                         + failedEffect + " fallbackType=" + effect);
             } catch (Throwable fallbackError) {
@@ -5227,6 +5254,7 @@ public class ChargingAccessibilityService extends AccessibilityService
                     }
                 }
                 unlockEffectRenderer = null;
+                unlockEffectWindowRoot = null;
                 unlockEffectView = null;
                 unlockEffectRendererType = -1;
                 return;
@@ -7951,7 +7979,7 @@ public class ChargingAccessibilityService extends AccessibilityService
         }
         if (unlockEffectOverlayAttached && unlockEffectView != null) {
             try {
-                windowManager.removeView(unlockEffectView);
+                windowManager.removeView(unlockEffectWindowRoot);
                 removed = true;
             } catch (RuntimeException ignored) {
                 // The service can be torn down after the effect window was already removed.
@@ -8008,6 +8036,7 @@ public class ChargingAccessibilityService extends AccessibilityService
                 scheduleNativePhysicsPostDestroyGc(destroyedType);
             }
         }
+        unlockEffectWindowRoot = null;
         unlockEffectView = null;
         unlockEffectWindowParams = null;
         unlockEffectRendererType = -1;
@@ -8270,7 +8299,7 @@ public class ChargingAccessibilityService extends AccessibilityService
                 unlockEffectWindowParams.alpha = 1f;
                 unlockEffectWindowParams.flags |= requiredFlags;
                 try {
-                    windowManager.updateViewLayout(unlockEffectView, unlockEffectWindowParams);
+                    windowManager.updateViewLayout(unlockEffectWindowRoot, unlockEffectWindowParams);
                 } catch (RuntimeException e) {
                     unlockEffectWindowParams.alpha = previousAlpha;
                     unlockEffectWindowParams.flags = previousFlags;
@@ -8341,7 +8370,7 @@ public class ChargingAccessibilityService extends AccessibilityService
         }
         unlockEffectWindowParams.alpha = targetAlpha;
         try {
-            windowManager.updateViewLayout(unlockEffectView, unlockEffectWindowParams);
+            windowManager.updateViewLayout(unlockEffectWindowRoot, unlockEffectWindowParams);
             unlockEffectWindowNeutralizedForHandoff = neutralized;
             Log.i(TAG, "unlock effect window alpha=" + targetAlpha
                     + " reason=" + reason);
@@ -9070,6 +9099,7 @@ public class ChargingAccessibilityService extends AccessibilityService
             evaluateVisibility("gesture_blocked_surface");
             return false;
         }
+        gestureDisplay = captureGestureDisplay();
         // Readiness refresh can replay buffered input synchronously. Only the new DOWN
         // may own the gesture once the renderer is ready.
         cancelBufferedReadinessGesture("superseded_down", false);
@@ -9311,6 +9341,7 @@ public class ChargingAccessibilityService extends AccessibilityService
             evaluateVisibility("seasonal_partner_blocked_surface");
             return false;
         }
+        gestureDisplay = captureGestureDisplay();
         ensureSeasonalUnlockPartnerLoaded();
         syncSeasonalUnlockPartnerOverlay();
         if (seasonalUnlockPartnerRenderer == null) {
@@ -9855,6 +9886,47 @@ public class ChargingAccessibilityService extends AccessibilityService
         return PIN_ENTRY_EFFECT_CLEANUP_DELAY_DEFAULT_MS;
     }
 
+    private PinSwipeTarget captureGestureDisplay() {
+        // All touch boxes use the same WindowManager. Check the actual attached window,
+        // since creating the secondary display context can fail on some OEMs.
+        try {
+            Display display = touchDebugView == null ? null : touchDebugView.getDisplay();
+            if (display == null || !display.isValid() || display.getDisplayId() != activeDisplayId) {
+                return null;
+            }
+            return new PinSwipeTarget(activeDisplayId, activeDisplayWidth, activeDisplayHeight,
+                    display.getRotation(), activeDisplayProfile);
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Cannot identify gesture display", error);
+            return null;
+        }
+    }
+
+    private void invalidatePinSwipeDisplay() {
+        gestureDisplay = null;
+        pinSwipeTarget = null;
+        if (!pinEntryHandoffActive) return;
+        handler.removeCallbacks(pinEntryRunnable);
+        handler.removeCallbacks(pinEntrySwipeRunnable);
+        // A gesture already sent to Android cannot be retargeted. Stop any pending
+        // dispatch, follow-up frame callbacks and retries for this lock cycle.
+        recoverTouchPathAfterPinEntryHandoffFailure("display_changed");
+    }
+
+    private boolean pinSwipeDisplayMatches(PinSwipeTarget origin) {
+        if (origin == null || displayManager == null || origin.id != activeDisplayId) return false;
+        try {
+            FoldDisplayTarget live = FoldDisplayTarget.resolveForSwipe(
+                    this, displayManager, activeDisplayId);
+            return live != null && origin.matches(live.displayId, live.width, live.height,
+                    live.display.getRotation(), live.cacheProfile)
+                    && origin.canDispatch(Build.VERSION.SDK_INT, live.display.getState());
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Cannot validate PIN gesture display", error);
+            return false;
+        }
+    }
+
     private boolean performPinEntrySwipe(final int handoffGeneration, final int attempt) {
         if (queuedPinSwipeSafetyGeneration != inputSafetyGeneration
                 || !pinEntryHandoffActive
@@ -9872,10 +9944,19 @@ public class ChargingAccessibilityService extends AccessibilityService
             return false;
         }
 
+        final PinSwipeTarget target = pinSwipeTarget;
+        if (!pinSwipeDisplayMatches(target)) {
+            recoverTouchPathAfterPinEntryHandoffFailure("display_unconfirmed");
+            return false;
+        }
+        // Keep the existing swipe distances for phones. A secondary panel must
+        // use its own dimensions, even if the service context has default metrics.
         DisplayMetrics metrics = activeDisplayMetrics();
-        float x = metrics.widthPixels / 2f;
-        float startY = metrics.heightPixels * 0.82f;
-        float endY = metrics.heightPixels * 0.28f;
+        boolean primary = target.id == Display.DEFAULT_DISPLAY;
+        float x = (primary ? metrics.widthPixels : target.width) / 2f;
+        float height = primary ? metrics.heightPixels : target.height;
+        float startY = height * 0.82f;
+        float endY = height * 0.28f;
 
         Path path = new Path();
         path.moveTo(x, startY);
@@ -9883,13 +9964,15 @@ public class ChargingAccessibilityService extends AccessibilityService
 
         GestureDescription.StrokeDescription stroke =
                 new GestureDescription.StrokeDescription(path, 0, PIN_ENTRY_SWIPE_DURATION_MS);
-        GestureDescription gesture = new GestureDescription.Builder()
-                .addStroke(stroke)
-                .build();
+        GestureDescription.Builder builder = new GestureDescription.Builder().addStroke(stroke);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            builder.setDisplayId(target.id);
+        }
+        GestureDescription gesture = builder.build();
         pinEntryHandoffAttemptDispatchedAt = SystemClock.uptimeMillis();
         pinEntryHandoffLastSafeScanAt = 0L;
         pinEntryTraceDispatchAt = pinEntryHandoffAttemptDispatchedAt;
-        boolean accepted = dispatchGesture(gesture, new GestureResultCallback() {
+        GestureResultCallback callback = new GestureResultCallback() {
             @Override
             public void onCompleted(GestureDescription gestureDescription) {
                 long now = SystemClock.uptimeMillis();
@@ -9911,7 +9994,16 @@ public class ChargingAccessibilityService extends AccessibilityService
                         + " sinceReleaseMs=" + sincePinEntryRelease(now)
                         + " sinceDispatchMs=" + sincePinEntryDispatch(now));
             }
-        }, handler);
+        };
+        final boolean accepted;
+        try {
+            accepted = dispatchGesture(gesture, callback, handler);
+        } catch (RuntimeException error) {
+            Log.w(TAG, "PIN swipe failed on display=" + target.id, error);
+            pinEntryHandoffLastCallback = "dispatch_exception";
+            recoverTouchPathAfterPinEntryHandoffFailure("display_dispatch_exception");
+            return false;
+        }
         pinEntryHandoffLastCallback = accepted ? "accepted" : "rejected";
         schedulePinEntryHandoffVerification(
                 handoffGeneration,
@@ -9921,6 +10013,7 @@ public class ChargingAccessibilityService extends AccessibilityService
                         : PIN_ENTRY_HANDOFF_CANCEL_VERIFY_DELAY_MS,
                 accepted ? "callback_watchdog" : "dispatch_rejected");
         Log.i(TAG, "pin entry swipe dispatched attempt=" + attempt
+                + " displayId=" + target.id + " profile=" + target.profile
                 + " accepted=" + accepted
                 + " sinceReleaseMs=" + sincePinEntryRelease(pinEntryTraceDispatchAt)
                 + " sinceOpenMs=" + sincePinEntryOpen(pinEntryTraceDispatchAt));
@@ -9930,6 +10023,8 @@ public class ChargingAccessibilityService extends AccessibilityService
     private void beginPinEntryHandoff() {
         handler.removeCallbacks(pinEntryHandoffVerifyRunnable);
         pinEntryHandoffGeneration++;
+        pinSwipeTarget = gestureDisplay;
+        gestureDisplay = null;
         pinEntryHandoffSafetyGeneration = inputSafetyGeneration;
         pinEntryHandoffAttempt = 0;
         pinEntryHandoffVerifyGeneration = 0;

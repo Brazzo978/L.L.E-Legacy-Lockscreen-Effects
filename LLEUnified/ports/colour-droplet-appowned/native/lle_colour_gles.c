@@ -1021,6 +1021,15 @@ bool lle_colour_gles_upload_bitmap(
                 info.height);
         return false;
     }
+    // GLES 2 has no core UNPACK_ROW_LENGTH. Alignment 1 alone cannot
+    // describe an Android bitmap with padding between RGBA rows.
+    const size_t row_bytes = (size_t) info.width * 4U;
+    if (info.width > INT32_MAX || info.height > INT32_MAX
+            || row_bytes / 4U != info.width || info.stride < row_bytes
+            || (size_t) info.height > SIZE_MAX / info.stride) {
+        colour_set_error(error, error_size, "invalid colour bitmap dimensions/stride");
+        return false;
+    }
     void *pixels = NULL;
     const int lock_result = AndroidBitmap_lockPixels(env, bitmap, &pixels);
     if (lock_result != ANDROID_BITMAP_RESULT_SUCCESS || pixels == NULL) {
@@ -1031,6 +1040,19 @@ bool lle_colour_gles_upload_bitmap(
                 slot,
                 lock_result);
         return false;
+    }
+    uint8_t *packed = NULL;
+    if (info.stride != row_bytes) {
+        packed = malloc(row_bytes * info.height);
+        if (packed == NULL) {
+            (void) AndroidBitmap_unlockPixels(env, bitmap);
+            colour_set_error(error, error_size, "colour bitmap row packing failed");
+            return false;
+        }
+        for (size_t y = 0; y < info.height; ++y) {
+            memcpy(packed + y * row_bytes,
+                    (const uint8_t *) pixels + y * info.stride, row_bytes);
+        }
     }
     colour_drain_errors();
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -1045,7 +1067,8 @@ bool lle_colour_gles_upload_bitmap(
             0,
             GL_RGBA,
             GL_UNSIGNED_BYTE,
-            pixels);
+            packed != NULL ? packed : pixels);
+    free(packed);
     const bool uploaded = colour_capture_error(
             "colour bitmap upload", error, error_size);
     (void) AndroidBitmap_unlockPixels(env, bitmap);

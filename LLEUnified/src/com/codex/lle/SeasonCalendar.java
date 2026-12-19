@@ -50,6 +50,12 @@ final class SeasonCalendar {
                 ? profile : EUROPE_AMERICA;
     }
 
+    static boolean christmasGreetingDue(Calendar today, int lastShownYear) {
+        return today.get(Calendar.MONTH) == Calendar.DECEMBER
+                && today.get(Calendar.DAY_OF_MONTH) == 25
+                && today.get(Calendar.YEAR) != lastShownYear;
+    }
+
     static boolean winterBackdropActive(Calendar today) {
         int month = today.get(Calendar.MONTH);
         return month == Calendar.DECEMBER

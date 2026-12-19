@@ -43,6 +43,7 @@ public final class LgVectorEffectView extends View implements UnlockEffectRender
     private final DisplayMetrics screenMetrics = new DisplayMetrics();
     private final ColorMatrixColorFilter[] paletteFilters = new ColorMatrixColorFilter[4];
     private Bitmap primary, secondary;
+    private boolean secondaryIsFallback;
     private BitmapShader primaryShader, secondaryShader;
     private Bitmap lineTexture, tapLineTexture;
     private boolean destroyed, firstFrameDrawn;
@@ -155,7 +156,10 @@ public final class LgVectorEffectView extends View implements UnlockEffectRender
     @Override public boolean hasBackgroundSourceBitmap() { return primary != null; }
     @Override public boolean hasSecondaryBackgroundSourceBitmap() { return secondary != null; }
     @Override public void setBackgroundSourceBitmap(Bitmap source, String name) {
-        Bitmap copy = ownedCopy(source);
+        // The wallpaper fallback often contains the exact lockscreen pixels. Share
+        // only our immutable copy, never the service cache (it can be recycled).
+        // Each shader still needs its own matrix for the moving reveal.
+        Bitmap copy = matchesFallback(source) ? secondary : ownedCopy(source);
         if (copy == null) return;
         primary = copy;
         primaryShader = new BitmapShader(copy, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
@@ -165,6 +169,7 @@ public final class LgVectorEffectView extends View implements UnlockEffectRender
     @Override public void setSecondaryBackgroundSourceBitmap(Bitmap source, String name) {
         Bitmap copy = ownedCopy(source);
         if (copy == null) return;
+        secondaryIsFallback = BackgroundSourceRenderer.LG_PRELOCK_FALLBACK_SOURCE.equals(name);
         secondary = copy;
         secondaryShader = new BitmapShader(copy, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
         imagePaint.setShader(secondaryShader);
@@ -181,8 +186,21 @@ public final class LgVectorEffectView extends View implements UnlockEffectRender
         imagePaint.setShader(null);
         secondaryShader = null;
         secondary = null;
+        secondaryIsFallback = false;
         sourcesChanged();
         resetEffect();
+    }
+    private boolean matchesFallback(Bitmap source) {
+        return !destroyed && secondaryIsFallback && secondary != null
+                && source != null && !source.isRecycled()
+                && source.getConfig() == Bitmap.Config.ARGB_8888
+                && source.getWidth() == secondary.getWidth()
+                && source.getHeight() == secondary.getHeight()
+                && source.isPremultiplied() == secondary.isPremultiplied()
+                && source.hasAlpha() == secondary.hasAlpha()
+                && (android.os.Build.VERSION.SDK_INT < 26
+                    || java.util.Objects.equals(source.getColorSpace(), secondary.getColorSpace()))
+                && secondary.sameAs(source);
     }
     private Bitmap ownedCopy(Bitmap source) {
         if (destroyed || source == null || source.isRecycled()) return null;

@@ -10,6 +10,7 @@ public final class SeasonCalendarTest {
     }
 
     public static void main(String[] args) {
+        checkChristmasGreeting();
         assertSeason("Italy in mid-August", SeasonCalendar.SUMMER,
                 SeasonCalendar.EUROPE_AMERICA, 2026, 8, 15);
         assertSeason("China in mid-August", SeasonCalendar.AUTUMN,
@@ -53,6 +54,29 @@ public final class SeasonCalendarTest {
                 || !off.christmasActive(false, duringSeason)) {
             throw new AssertionError("Off must suppress Christmas only while the override is available");
         }
+    }
+
+    private static void checkChristmasGreeting() {
+        Calendar local = new GregorianCalendar(TimeZone.getTimeZone("Europe/Rome"));
+        local.clear();
+        local.set(2026, Calendar.DECEMBER, 24, 23, 59);
+        if (SeasonCalendar.christmasGreetingDue(local, 0)) throw new AssertionError("Christmas Eve");
+        local.add(Calendar.MINUTE, 1);
+        if (!SeasonCalendar.christmasGreetingDue(local, 0)
+                || SeasonCalendar.christmasGreetingDue(local, 2026)) {
+            throw new AssertionError("First opening on Christmas Day");
+        }
+        Calendar otherZone = (Calendar) local.clone();
+        otherZone.setTimeZone(TimeZone.getTimeZone("America/New_York"));
+        if (SeasonCalendar.christmasGreetingDue(otherZone, 0)) throw new AssertionError("Local date");
+        local.add(Calendar.MINUTE, 1439);
+        if (!SeasonCalendar.christmasGreetingDue(local, 2025)) throw new AssertionError("Late opening");
+        local.add(Calendar.MINUTE, 1);
+        if (SeasonCalendar.christmasGreetingDue(local, 0)) throw new AssertionError("December 26");
+        local.set(2027, Calendar.DECEMBER, 25);
+        if (!SeasonCalendar.christmasGreetingDue(local, 2026)) throw new AssertionError("Next Christmas");
+        local.set(2027, Calendar.NOVEMBER, 25);
+        if (SeasonCalendar.christmasGreetingDue(local, 0)) throw new AssertionError("Wrong month");
     }
 
     private static void assertWinterBackdrop(boolean expected, int year, int month, int day) {

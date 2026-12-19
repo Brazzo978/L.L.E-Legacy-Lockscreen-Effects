@@ -200,6 +200,9 @@ public class ControlActivity extends Activity {
     private GraceBackdropView appBackdrop;
     private WinterBackdropView winterBackdrop;
     private boolean winterDecorationActive;
+    private static final String GREETING_YEAR = "christmas_greeting_last_year";
+    private Dialog christmasGreeting;
+    private boolean greetingPending;
     private final BroadcastReceiver winterDateReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (updateWinterBackdrop()) {
@@ -441,6 +444,8 @@ public class ControlActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        // Only a foreground entry may trigger the greeting, never a midnight broadcast.
+        greetingPending = SeasonCalendar.christmasGreetingDue(Calendar.getInstance(), 0);
         IntentFilter dates = new IntentFilter(Intent.ACTION_DATE_CHANGED);
         dates.addAction(Intent.ACTION_TIME_CHANGED);
         dates.addAction(Intent.ACTION_TIMEZONE_CHANGED);
@@ -449,6 +454,32 @@ public class ControlActivity extends Activity {
         } else {
             registerReceiver(winterDateReceiver, dates);
         }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus || !greetingPending || isFinishing() || isDestroyed()
+                || christmasGreeting != null || SetupWizardActivity.shouldLaunch(this)) {
+            return;
+        }
+        greetingPending = false;
+        Calendar now = Calendar.getInstance();
+        // Keep this one-off UI flag separate from the lockscreen service preferences.
+        SharedPreferences greetings = getPreferences(MODE_PRIVATE);
+        if (!SeasonCalendar.christmasGreetingDue(now, greetings.getInt(GREETING_YEAR, 0))) {
+            return;
+        }
+        final Dialog greeting = ChristmasGreeting.create(this,
+                winterBackdrop.cabinIllustration(), uiAnimationsEnabled());
+        greeting.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override public void onDismiss(DialogInterface ignored) {
+                if (christmasGreeting == greeting) christmasGreeting = null;
+            }
+        });
+        christmasGreeting = greeting;
+        greeting.show();
+        greetings.edit().putInt(GREETING_YEAR, now.get(Calendar.YEAR)).apply();
     }
 
     private boolean updateWinterBackdrop() {
@@ -620,6 +651,11 @@ public class ControlActivity extends Activity {
 
     @Override
     protected void onStop() {
+        greetingPending = false;
+        if (christmasGreeting != null) {
+            christmasGreeting.dismiss();
+            christmasGreeting = null;
+        }
         unregisterReceiver(winterDateReceiver);
         if (appearanceReveal != null) {
             appearanceReveal.finish();

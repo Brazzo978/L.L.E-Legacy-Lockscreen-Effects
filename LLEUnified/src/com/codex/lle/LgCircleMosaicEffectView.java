@@ -33,7 +33,6 @@ public final class LgCircleMosaicEffectView extends View implements UnlockEffect
     private final int unlockSound;
     private final Set<Integer> loadedSounds = new HashSet<Integer>();
 
-    private Bitmap primary;
     private Bitmap secondary;
     private Bitmap blurredPrimary;
     private BitmapShader blurredShader;
@@ -72,7 +71,7 @@ public final class LgCircleMosaicEffectView extends View implements UnlockEffect
 
     private boolean ready() {
         return !destroyed && getWidth() > 0 && getHeight() > 0
-                && primary != null && blurredPrimary != null && secondary != null;
+                && blurredPrimary != null && secondary != null;
     }
 
     @Override public void beginGesture(float x, float y) {
@@ -107,7 +106,6 @@ public final class LgCircleMosaicEffectView extends View implements UnlockEffect
     }
 
     @Override public void warmUp() {
-        if (primary != null) primary.prepareToDraw();
         if (blurredPrimary != null) blurredPrimary.prepareToDraw();
         if (secondary != null) secondary.prepareToDraw();
         invalidate();
@@ -116,16 +114,22 @@ public final class LgCircleMosaicEffectView extends View implements UnlockEffect
     /** Stock has no standalone hint animation; leaving this empty prevents a stuck hint frame. */
     @Override public void showUnlockAffordance(Rect bounds, long delayMs) { }
 
-    @Override public boolean hasBackgroundSourceBitmap() { return primary != null; }
+    @Override public boolean hasBackgroundSourceBitmap() { return blurredPrimary != null; }
     @Override public boolean hasSecondaryBackgroundSourceBitmap() { return secondary != null; }
 
     @Override public void setBackgroundSourceBitmap(Bitmap source, String name) {
         Bitmap copy = ownedCopy(source);
         if (copy == null) return;
-        primary = copy;
-        blurredPrimary = createDonorBlur(copy);
-        blurredShader = blurredPrimary == null ? null
-                : new BitmapShader(blurredPrimary, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+        Bitmap blurred = createDonorBlur(copy);
+        if (blurred == null) return;
+        BitmapShader shader;
+        try {
+            shader = new BitmapShader(blurred, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+        } catch (OutOfMemoryError ignored) {
+            return;
+        }
+        blurredPrimary = blurred;
+        blurredShader = shader;
         blurPaint.setShader(blurredShader);
         sourcesChanged();
     }
@@ -133,15 +137,21 @@ public final class LgCircleMosaicEffectView extends View implements UnlockEffect
     @Override public void setSecondaryBackgroundSourceBitmap(Bitmap source, String name) {
         Bitmap copy = ownedCopy(source);
         if (copy == null) return;
+        BitmapShader shader;
+        try {
+            shader = new BitmapShader(copy, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+        } catch (OutOfMemoryError ignored) {
+            return;
+        }
         secondary = copy;
-        secondaryShader = new BitmapShader(copy, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+        secondaryShader = shader;
         underlayPaint.setShader(secondaryShader);
         sourcesChanged();
     }
 
     @Override public void clearBackgroundSourceBitmap() {
         blurPaint.setShader(null);
-        primary = blurredPrimary = null;
+        blurredPrimary = null;
         blurredShader = null;
         sourcesChanged();
         resetEffect();
@@ -167,6 +177,9 @@ public final class LgCircleMosaicEffectView extends View implements UnlockEffect
             int width = Math.max(1, source.getWidth() / 4);
             int height = Math.max(1, source.getHeight() / 4);
             Bitmap small = Bitmap.createScaledBitmap(source, width, height, true);
+            // Scaling can return the immutable input when its dimensions already match.
+            if (small == source) small = source.copy(Bitmap.Config.ARGB_8888, true);
+            if (small == null) return null;
             int[] pixels = new int[width * height];
             int[] work = new int[pixels.length];
             small.getPixels(pixels, 0, width, 0, 0, width, height);
@@ -371,7 +384,7 @@ public final class LgCircleMosaicEffectView extends View implements UnlockEffect
         loadedSounds.clear();
         blurPaint.setShader(null);
         underlayPaint.setShader(null);
-        primary = secondary = blurredPrimary = null;
+        secondary = blurredPrimary = null;
         blurredShader = secondaryShader = null;
         readinessListener = null;
     }

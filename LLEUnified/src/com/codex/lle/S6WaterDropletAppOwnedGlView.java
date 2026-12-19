@@ -57,7 +57,9 @@ final class S6WaterDropletAppOwnedGlView extends GLSurfaceView
     private final long simulationStepNs;
 
     private Bitmap portraitBackground;
+    // Null with a valid portrait means the GL copy is the full source.
     private Bitmap landscapeBackground;
+    private boolean landscapeUploaded; // GL thread only
     private volatile long nativeHandle;
     private volatile boolean gpuReady;
     private volatile boolean resourcesReady;
@@ -245,7 +247,8 @@ final class S6WaterDropletAppOwnedGlView extends GLSurfaceView
                 throw new IllegalStateException(
                         "native resize failed: " + nativeError());
             }
-            if ((!contextAlreadyInitialized || !resourcesReady)
+            if ((!contextAlreadyInitialized || !resourcesReady
+                    || (width > height && !landscapeUploaded))
                     && hasBackgroundBitmaps()) {
                 uploadAllResources();
             }
@@ -350,7 +353,8 @@ final class S6WaterDropletAppOwnedGlView extends GLSurfaceView
 
     boolean hasBackgroundBitmaps() {
         synchronized (bitmapLock) {
-            return valid(portraitBackground) && valid(landscapeBackground);
+            return valid(portraitBackground)
+                    && (landscapeBackground == null || valid(landscapeBackground));
         }
     }
 
@@ -388,7 +392,7 @@ final class S6WaterDropletAppOwnedGlView extends GLSurfaceView
 
     void setBackgroundBitmaps(
             final Bitmap portrait, final Bitmap landscape) {
-        if (!valid(portrait) || !valid(landscape)) {
+        if (!valid(portrait) || (landscape != null && !valid(landscape))) {
             recycle(portrait);
             recycle(landscape);
             return;
@@ -691,7 +695,7 @@ final class S6WaterDropletAppOwnedGlView extends GLSurfaceView
         }
         resourcesReady = false;
         if (!valid(normalMap) || !valid(edgeDensityMap)
-                || !valid(portrait) || !valid(landscape)) {
+                || !valid(portrait) || (landscape != null && !valid(landscape))) {
             throw new IllegalStateException(
                     "one or more retained Water Droplet textures are unavailable");
         }
@@ -701,8 +705,21 @@ final class S6WaterDropletAppOwnedGlView extends GLSurfaceView
                 edgeDensityMap, "edge density");
         upload(S6WaterDropletAppOwnedNative.TEXTURE_PORTRAIT_BACKGROUND,
                 portrait, "portrait background");
-        upload(S6WaterDropletAppOwnedNative.TEXTURE_LANDSCAPE_BACKGROUND,
-                landscape, "landscape background");
+        landscapeUploaded = false;
+        if (landscape != null || surfaceWidth > surfaceHeight) {
+            // Match the native height >= width slot selection. A deferred
+            // crop is only needed during upload, including after EGL loss.
+            Bitmap pixels = landscape != null ? landscape
+                    : S6WaterDropletAppOwnedEffectView.centerCrop(
+                            portrait, portrait.getHeight(), portrait.getWidth());
+            try {
+                upload(S6WaterDropletAppOwnedNative.TEXTURE_LANDSCAPE_BACKGROUND,
+                        pixels, "landscape background");
+                landscapeUploaded = true;
+            } finally {
+                if (landscape == null) recycle(pixels);
+            }
+        }
         resourcesReady = true;
         notifyResourcesReady();
     }

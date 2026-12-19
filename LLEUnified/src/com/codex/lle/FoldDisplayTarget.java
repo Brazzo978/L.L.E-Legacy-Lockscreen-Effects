@@ -49,6 +49,17 @@ final class FoldDisplayTarget {
 
     static FoldDisplayTarget resolve(AccessibilityService service, DisplayManager manager,
             int previousDisplayId) {
+        return resolve(service, manager, previousDisplayId, false);
+    }
+
+    /** Do not apply best-effort display fallbacks when injecting a gesture. */
+    static FoldDisplayTarget resolveForSwipe(AccessibilityService service, DisplayManager manager,
+            int previousDisplayId) {
+        return resolve(service, manager, previousDisplayId, true);
+    }
+
+    private static FoldDisplayTarget resolve(AccessibilityService service, DisplayManager manager,
+            int previousDisplayId, boolean forSwipe) {
         Display[] displays = manager == null ? new Display[0]
                 : manager.getDisplays(DISPLAY_CATEGORY_ALL_INCLUDING_DISABLED);
         if (displays == null || displays.length == 0) {
@@ -74,7 +85,7 @@ final class FoldDisplayTarget {
 
         int focusedDisplayId = activeInternalCount == 1
                 ? soleActiveInternalDisplay.getDisplayId()
-                : focusedDisplayId(service);
+                : focusedDisplayId(service, forSwipe);
         Display best = null;
         int bestScore = Integer.MIN_VALUE;
         for (Display display : displays) {
@@ -86,6 +97,13 @@ final class FoldDisplayTarget {
                 best = display;
                 bestScore = score;
             }
+        }
+        if (forSwipe) {
+            if (best == null || !best.isValid()) return null;
+            boolean singleUnknown = internalCount == 1
+                    && best.getDisplayId() == Display.DEFAULT_DISPLAY
+                    && best.getState() == Display.STATE_UNKNOWN;
+            if (!singleUnknown && best.getDisplayId() != focusedDisplayId) return null;
         }
         if (best == null && manager != null) {
             best = manager.getDisplay(Display.DEFAULT_DISPLAY);
@@ -323,13 +341,14 @@ final class FoldDisplayTarget {
                 && smallestWidthDp >= 600;
     }
 
-    private static int focusedDisplayId(AccessibilityService service) {
+    private static int focusedDisplayId(AccessibilityService service, boolean forSwipe) {
         if (service == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             return Display.INVALID_DISPLAY;
         }
         try {
             SparseArray<List<AccessibilityWindowInfo>> windows =
                     service.getWindowsOnAllDisplays();
+            PinSwipeTarget.Focus focus = forSwipe ? new PinSwipeTarget.Focus() : null;
             int activeCandidate = Display.INVALID_DISPLAY;
             for (int i = 0; i < windows.size(); i++) {
                 int displayId = windows.keyAt(i);
@@ -341,6 +360,12 @@ final class FoldDisplayTarget {
                     if (window == null) {
                         continue;
                     }
+                    if (forSwipe) {
+                        if (window.getType() != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) {
+                            focus.note(displayId, window.isFocused(), window.isActive());
+                        }
+                        continue;
+                    }
                     if (window.isFocused()) {
                         return displayId;
                     }
@@ -349,7 +374,7 @@ final class FoldDisplayTarget {
                     }
                 }
             }
-            return activeCandidate;
+            return forSwipe ? focus.displayId() : activeCandidate;
         } catch (Throwable ignored) {
             return Display.INVALID_DISPLAY;
         }

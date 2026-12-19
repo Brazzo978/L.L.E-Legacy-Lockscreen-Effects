@@ -127,13 +127,6 @@ public final class LgWhiteHoleEffectView extends View
         setWillNotDraw(false);
         setBackgroundColor(Color.TRANSPARENT);
         setLayerType(View.LAYER_TYPE_HARDWARE, null);
-        if (Build.VERSION.SDK_INT >= 33) {
-            try {
-                distortionShader = new RuntimeShader(DISTORTION_SHADER);
-            } catch (RuntimeException ignored) {
-                distortionShader = null;
-            }
-        }
         sparkle = decodeCoronaTexture(R.drawable.lg_whitehole_sparkle);
         sparkleAlternate = decodeCoronaTexture(R.drawable.lg_whitehole_sparkle_01);
         coronaPaint.setColor(Color.WHITE);
@@ -239,21 +232,27 @@ public final class LgWhiteHoleEffectView extends View
     }
 
     @Override public void setBackgroundSourceBitmap(Bitmap source, String sourceName) {
+        if (destroyed) return;
         Bitmap owned = ownedCopy(source);
-        if (owned == null) return;
+        if (owned == null) {
+            clearBackgroundSourceBitmap();
+            return;
+        }
         releaseLockscreen();
         lockscreen = owned;
-        lockscreen.prepareToDraw();
         rebuildLockscreenShader();
         sourcesChanged();
     }
 
     @Override public void setSecondaryBackgroundSourceBitmap(Bitmap source, String sourceName) {
+        if (destroyed) return;
         Bitmap owned = ownedCopy(source);
-        if (owned == null) return;
+        if (owned == null) {
+            clearSecondaryBackgroundSourceBitmap();
+            return;
+        }
         releaseLastScreen();
         lastScreen = owned;
-        lastScreen.prepareToDraw();
         sourcesChanged();
     }
 
@@ -276,7 +275,7 @@ public final class LgWhiteHoleEffectView extends View
     }
 
     @Override public int getReadinessState() {
-        if (destroyed) return STATE_FAILED;
+        if (destroyed || sparkle == null || sparkleAlternate == null) return STATE_FAILED;
         if (!isAttachedToWindow()) return STATE_CONSTRUCTED;
         if (!isLaidOut()) return STATE_ATTACHED;
         if (!ready()) return STATE_SURFACE_READY;
@@ -285,6 +284,7 @@ public final class LgWhiteHoleEffectView extends View
 
     @Override public String getReadinessDetail() {
         if (destroyed) return effectName() + ": destroyed";
+        if (sparkle == null || sparkleAlternate == null) return effectName() + ": corona unavailable";
         if (!hasBackgroundSourceBitmap()) return effectName() + ": waiting for lockscreen capture";
         if (!hasSecondaryBackgroundSourceBitmap()) return effectName() + ": waiting for Last screen";
         return effectName() + (firstFrameDrawn
@@ -304,10 +304,6 @@ public final class LgWhiteHoleEffectView extends View
         releaseLockscreen();
         releaseLastScreen();
         distortionShader = null;
-        if (sparkle != null && !sparkle.isRecycled()) sparkle.recycle();
-        if (sparkleAlternate != null && !sparkleAlternate.isRecycled()) {
-            sparkleAlternate.recycle();
-        }
         synchronized (soundLock) {
             pendingSoundIds.clear();
             loadedSoundIds.clear();
@@ -441,9 +437,20 @@ public final class LgWhiteHoleEffectView extends View
     private void rebuildLockscreenShader() {
         lockscreenShader = null;
         if (Build.VERSION.SDK_INT < 33 || lockscreen == null || lockscreen.isRecycled()) return;
-        lockscreenShader = new BitmapShader(
-                lockscreen, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-        updateLockscreenShaderMatrix();
+        if (distortionShader == null) {
+            try {
+                distortionShader = new RuntimeShader(DISTORTION_SHADER);
+            } catch (RuntimeException | OutOfMemoryError ignored) {
+                return;
+            }
+        }
+        try {
+            lockscreenShader = new BitmapShader(
+                    lockscreen, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+            updateLockscreenShaderMatrix();
+        } catch (OutOfMemoryError ignored) {
+            lockscreenShader = null;
+        }
     }
 
     private void updateLockscreenShaderMatrix() {
@@ -502,29 +509,43 @@ public final class LgWhiteHoleEffectView extends View
     }
 
     private Bitmap decodeCoronaTexture(int resourceId) {
-        Bitmap texture = BitmapFactory.decodeResource(getResources(), resourceId);
-        if (texture != null) texture.prepareToDraw();
-        return texture;
+        try {
+            Bitmap texture = BitmapFactory.decodeResource(getResources(), resourceId);
+            if (texture != null) texture.prepareToDraw();
+            return texture;
+        } catch (OutOfMemoryError ignored) {
+            return null;
+        }
     }
 
     private Bitmap ownedCopy(Bitmap source) {
         if (destroyed || source == null || source.isRecycled()) return null;
-        Bitmap owned = source.copy(Bitmap.Config.ARGB_8888, false);
-        return owned == null || owned.isRecycled() ? null : owned;
+        try {
+            Bitmap owned = source.copy(Bitmap.Config.ARGB_8888, false);
+            if (owned == null || owned.isRecycled()) return null;
+            owned.prepareToDraw();
+            return owned;
+        } catch (OutOfMemoryError | IllegalStateException ignored) {
+            return null;
+        }
     }
 
     private boolean ready() {
-        return hasBackgroundSourceBitmap() && hasSecondaryBackgroundSourceBitmap();
+        return sparkle != null && sparkleAlternate != null
+                && hasBackgroundSourceBitmap() && hasSecondaryBackgroundSourceBitmap();
     }
 
     private void releaseLockscreen() {
-        if (lockscreen != null && !lockscreen.isRecycled()) lockscreen.recycle();
+        // Recorded hardware draw commands may still reference the old bitmap.
+        // Drop our references and let the graphics system release it when safe.
         lockscreen = null;
         lockscreenShader = null;
+        // RuntimeShader also holds its input shader and therefore the bitmap.
+        distortionShader = null;
     }
 
     private void releaseLastScreen() {
-        if (lastScreen != null && !lastScreen.isRecycled()) lastScreen.recycle();
+        // The render thread may still be using a recorded draw of this bitmap.
         lastScreen = null;
     }
 

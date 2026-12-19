@@ -14,6 +14,8 @@ import android.hardware.SensorManager;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.SoundPool;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
@@ -566,7 +568,27 @@ public final class ColourDropletAppOwnedEffectView extends FrameLayout
         ownsBackgroundBitmap = false;
     }
 
+    // Both variants use the same immutable drawable-nodpi assets. Keep
+    // only these two maps briefly across renderer changes, never screenshots.
+    // The GL thread retains its own references through EGL recreation.
+    private static final Handler MAP_HANDLER = new Handler(Looper.getMainLooper());
+    private static Bitmap cachedNormal, cachedEdge;
+    private static final Runnable DROP_MAPS = new Runnable() {
+        @Override public void run() {
+            cachedNormal = cachedEdge = null;
+        }
+    };
+
     private Bitmap decodeTexture(int resourceId, String label) {
+        boolean normal = resourceId == R.drawable.n5_colour_droplet_normal;
+        boolean cacheable = Looper.myLooper() == Looper.getMainLooper()
+                && (normal || resourceId == R.drawable.n5_colour_droplet_edge_density);
+        if (cacheable) {
+            MAP_HANDLER.removeCallbacks(DROP_MAPS);
+            MAP_HANDLER.postDelayed(DROP_MAPS, 30000L);
+            Bitmap cached = normal ? cachedNormal : cachedEdge;
+            if (cached != null && !cached.isRecycled()) return cached;
+        }
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inScaled = false;
         options.inPreferredConfig = Bitmap.Config.ARGB_8888;
@@ -580,7 +602,11 @@ public final class ColourDropletAppOwnedEffectView extends FrameLayout
         if (normalized != bitmap) {
             bitmap.recycle();
         }
-        normalized.prepareToDraw();
+        if (normalized == null) throw new IllegalStateException("Cannot convert " + label);
+        if (cacheable && !normalized.isMutable()) {
+            if (normal) cachedNormal = normalized;
+            else cachedEdge = normalized;
+        }
         return normalized;
     }
 

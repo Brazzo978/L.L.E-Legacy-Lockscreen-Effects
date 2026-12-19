@@ -137,6 +137,7 @@ public class SetupWizardActivity extends Activity {
     private String pendingWallpaperNextProfile = "";
     private boolean waitingForExternalSetting;
     private boolean firstResume = true;
+    private int shownFoldCaptures;
     private boolean manualRelaunch;
     private boolean sourceOnlyLaunch;
     private boolean importingPulledWallpaper;
@@ -217,6 +218,7 @@ public class SetupWizardActivity extends Activity {
                     .apply();
         }
         if (savedInstanceState != null) {
+            shownFoldCaptures = savedInstanceState.getInt("shownFoldCaptures", 0);
             currentStep = savedInstanceState.getInt(
                     STATE_STEP, STEP_ACCESSIBILITY);
             pendingWallpaperMode = savedInstanceState.getString(STATE_PENDING_MODE, "");
@@ -250,6 +252,7 @@ public class SetupWizardActivity extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         outState.putInt(STATE_STEP, currentStep);
+        outState.putInt("shownFoldCaptures", shownFoldCaptures);
         outState.putString(STATE_PENDING_MODE, pendingWallpaperMode);
         outState.putString(STATE_PENDING_PROFILE, pendingWallpaperProfile);
         outState.putString(STATE_PENDING_NEXT_PROFILE, pendingWallpaperNextProfile);
@@ -732,8 +735,7 @@ public class SetupWizardActivity extends Activity {
                 dimEnabled
                         ? "Continuing with this enabled can cause bright flashes, mismatched "
                                 + "wallpaper layers, or severely broken-looking unlock effects. "
-                                + "Open Wallpaper and style and turn it off; L.L.E will verify "
-                                + "the setting when you return."
+                                + "Turn off the option below. L.L.E will check it when you return."
                         : dimExposed
                                 ? "Samsung will keep the wallpaper brightness consistent with "
                                         + "the L.L.E renderer."
@@ -766,7 +768,11 @@ public class SetupWizardActivity extends Activity {
             body.addView(dynamicSettings, actionParams());
         }
         if (dimEnabled) {
-            Button dimSettings = primaryButton("Turn off wallpaper dimming");
+            boolean italian = "it".equals(getResources().getConfiguration().locale.getLanguage());
+            body.addView(paragraph(italian
+                    ? "Impostazioni → Sfondo e stile\nDisattiva «Attenua sfondo quando la modalità Notte è attivata»."
+                    : "Settings → Wallpaper and style\nTurn off “Dim wallpaper when Dark mode is on”."));
+            Button dimSettings = primaryButton(italian ? "Apri Impostazioni" : "Open Settings");
             dimSettings.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -1065,7 +1071,10 @@ public class SetupWizardActivity extends Activity {
         final LgLastScreenCache.ResolvedSource lastScreenSource = usesLastScreen
                 ? LgLastScreenCache.resolve(this, selectedEffect, lastScreenTarget) : null;
         final boolean lastScreenReady = lastScreenSource != null;
-        final boolean lockscreenCacheReady = !automatic || isAutomaticBackgroundReady();
+        final boolean showChecklist = foldProfiles && automatic && unlockEnabled;
+        final int foldMask = showChecklist ? currentFoldCaptures(selectedEffect) : 0;
+        final boolean lockscreenCacheReady = showChecklist
+                ? foldMask == FoldCaptureProgress.BOTH : !automatic || isAutomaticBackgroundReady();
         final boolean captureReady = noColormap || !unlockEnabled
                 || (usesLastScreen ? lastScreenReady && lockscreenCacheReady
                 : lockscreenCacheReady);
@@ -1089,14 +1098,10 @@ public class SetupWizardActivity extends Activity {
                     true));
         } else if (usesLastScreen && unlockEnabled) {
             body.addView(title("Prepare both effect caches"));
-            body.addView(paragraph(foldProfiles
-                    ? "Capture both Fold panels. On the current panel, leave the app or "
-                            + "launcher you want visible, lock the phone, wake to the "
-                            + "lockscreen, and stay there until the L.L.E effect appears. "
-                            + "Unlock, switch to the other panel by opening or closing the "
-                            + "Fold, and repeat the same lock → wake → wait sequence. After "
-                            + "the effect appears on both Main and Cover, return to L.L.E to "
-                            + "finish the wizard."
+            if (showChecklist) addFoldChecklist(body, foldMask);
+            body.addView(paragraph(showChecklist
+                    ? "For Last screen, turn the screen off while the app or launcher you want "
+                            + "to capture is visible. This is separate from the two lockscreen images."
                     : automatic
                     ? "Leave the unlocked app or launcher you want visible and turn the screen "
                             + "off. Wake to the lockscreen, wait there for about 2–3 seconds, "
@@ -1169,40 +1174,26 @@ public class SetupWizardActivity extends Activity {
                     : tabletProfiles
                             ? "Capture both tablet orientations"
                             : "Capture the lockscreen once"));
-            body.addView(paragraph(foldProfiles
-                    ? "Capture both Fold panels. On the current panel, lock the phone, wake "
-                            + "to the lockscreen, and stay there until the L.L.E effect appears. "
-                            + "Unlock, switch to the other panel by opening or closing the Fold, "
-                            + "then repeat the same lock → wake → wait sequence. After the effect "
-                            + "appears on both Main and Cover, return to L.L.E to finish the wizard."
-                    : tabletProfiles
-                    ? "Lock the tablet once in portrait and once in landscape. In each "
-                            + "orientation, wait on the visible lockscreen for about 2–3 seconds "
-                            + "before unlocking. L.L.E stores the two colormaps separately."
-                    : "Lock the phone, wait on the visible lockscreen for about "
-                            + "2–3 seconds, then unlock and return to L.L.E. This gives the "
-                            + "selected effect a clean wallpaper source before touch-area calibration."));
-            body.addView(statusCard(captureReady
-                            ? (foldProfiles
-                                    ? "Both Fold screenshots captured"
-                                    : "Lockscreen screenshot captured")
-                            : (foldProfiles
-                                    ? "Waiting for Main and Cover screenshots"
-                                    : "Waiting for the lockscreen screenshot"),
-                    captureReady
-                            ? (foldProfiles
-                                    ? "Main and Cover colormaps are ready."
-                                    : tabletProfiles
-                                    ? "Portrait and landscape colormaps are ready."
-                                    : "The source for the active " + activeProfileLabel()
-                                            + " display is ready.")
-                            : (foldProfiles
-                                    ? "Complete the lock → wake → wait cycle on both Main and "
-                                            + "Cover. This page checks both saved sources when "
-                                            + "you return."
-                                    : "Complete one lock → wait → unlock cycle. This page checks "
-                                            + "the saved source automatically when you return."),
-                    captureReady));
+            if (showChecklist) {
+                addFoldChecklist(body, foldMask);
+            } else {
+                body.addView(paragraph(tabletProfiles
+                        ? "Lock the tablet once in portrait and once in landscape. In each "
+                                + "orientation, wait on the visible lockscreen for about 2–3 seconds "
+                                + "before unlocking. L.L.E stores the two colormaps separately."
+                        : "Lock the phone, wait on the visible lockscreen for about "
+                                + "2–3 seconds, then unlock and return to L.L.E. This gives the "
+                                + "selected effect a clean wallpaper source before touch-area calibration."));
+                body.addView(statusCard(captureReady ? "Lockscreen screenshot captured"
+                                : "Waiting for the lockscreen screenshot",
+                        captureReady
+                                ? (tabletProfiles ? "Portrait and landscape colormaps are ready."
+                                        : "The source for the active " + activeProfileLabel()
+                                                + " display is ready.")
+                                : "Complete one lock → wait → unlock cycle. This page checks "
+                                        + "the saved source automatically when you return.",
+                        captureReady));
+            }
         } else if (automatic) {
             body.addView(title("Screenshot capture is optional"));
             body.addView(paragraph("You selected the charging doodle without the unlock "
@@ -1238,6 +1229,10 @@ public class SetupWizardActivity extends Activity {
                         : (!automatic || isAutomaticBackgroundReady()));
                 if (readyNow) {
                     showStep(STEP_TOUCH_BOX, true, 1);
+                    return;
+                }
+                if (showChecklist && currentFoldCaptures(selectedEffect) != FoldCaptureProgress.BOTH) {
+                    showStep(STEP_PREPARE_SOURCE, false, 1);
                     return;
                 }
                 Toast.makeText(SetupWizardActivity.this,
@@ -1748,6 +1743,7 @@ public class SetupWizardActivity extends Activity {
                 .apply();
         if (unlockEnabled
                 && MODE_AUTOMATIC_SCREENSHOT.equals(selectedWallpaperMode(this))) {
+            shownFoldCaptures = 0;
             wizardPrefs(this).edit()
                     .putLong(PREF_CAPTURE_REQUESTED_AT, System.currentTimeMillis())
                     .apply();
@@ -1776,22 +1772,42 @@ public class SetupWizardActivity extends Activity {
         }
     }
 
+    private boolean captureReadyForProfile(int effect, String profile, long requestedAt) {
+        File source = OverlayPrefs.effectBackgroundFile(this, effect, profile);
+        if (!source.exists() || source.length() <= 0L) {
+            source = OverlayPrefs.legacyPngEffectBackgroundFile(this, profile);
+        }
+        return FoldCaptureProgress.isCurrent(source.length(),
+                OverlayPrefs.effectBackgroundLastCapturedAt(this, effect, profile), requestedAt);
+    }
+
+    private int currentFoldCaptures(int effect) {
+        long since = wizardPrefs(this).getLong(PREF_CAPTURE_REQUESTED_AT, 0L);
+        return FoldCaptureProgress.mask(
+                captureReadyForProfile(effect, FoldDisplayTarget.PROFILE_COVER, since),
+                captureReadyForProfile(effect, FoldDisplayTarget.PROFILE_MAIN, since));
+    }
+
+    private void addFoldChecklist(LinearLayout body, int mask) {
+        body.addView(new FoldCaptureChecklist(this, (mask & FoldCaptureProgress.COVER) != 0,
+                (mask & FoldCaptureProgress.MAIN) != 0,
+                FoldCaptureProgress.newChecks(shownFoldCaptures, mask)), optionParams());
+        shownFoldCaptures = mask;
+        if (mask == FoldCaptureProgress.BOTH) return;
+        String next = mask == FoldCaptureProgress.COVER
+                ? "Open your Fold to capture the Main screen."
+                : mask == FoldCaptureProgress.MAIN
+                        ? "Close your Fold to capture the Cover screen."
+                        : "Start on either screen, then repeat on the other.";
+        body.addView(paragraph(next + " Lock the phone, wake it and wait on the lockscreen "
+                + "until the effect appears. Unlock and return here to check progress."));
+    }
+
     private boolean isAutomaticBackgroundReady() {
         int effect = OverlayPrefs.unlockEffect(this);
         long requestedAt = wizardPrefs(this).getLong(PREF_CAPTURE_REQUESTED_AT, 0L);
         for (String profile : FoldDisplayTarget.backgroundProfiles(this)) {
-            File source = OverlayPrefs.effectBackgroundFile(this, effect, profile);
-            if (!source.exists() || source.length() <= 0L) {
-                source = OverlayPrefs.legacyPngEffectBackgroundFile(this, profile);
-            }
-            if (!source.exists() || source.length() <= 0L) {
-                return false;
-            }
-            long capturedAt = OverlayPrefs.effectBackgroundLastCapturedAt(
-                    this, effect, profile);
-            if (requestedAt > 0L && capturedAt < requestedAt) {
-                return false;
-            }
+            if (!captureReadyForProfile(effect, profile, requestedAt)) return false;
         }
         return true;
     }
